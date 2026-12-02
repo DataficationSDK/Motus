@@ -421,4 +421,109 @@ public class LocatorChainIntegrationTests
             () => page.Locator(".missing").Nth(1).TextContentAsync());
         Assert.AreEqual("No element found for selector: .missing", plain.Message);
     }
+
+    [TestMethod]
+    public async Task ChainedSelectorForAnotherStrategy_IsRefusedAtOnce()
+    {
+        var page = await ContentAsync(Cells);
+        var locator = page.Locator(".cell").Nth(1).Locator("text=Run");
+
+        var elapsed = Stopwatch.StartNew();
+        var click = await Assert.ThrowsExceptionAsync<NotSupportedException>(() => locator.ClickAsync());
+
+        Assert.IsTrue(elapsed.ElapsedMilliseconds < 5_000, $"The click waited {elapsed.ElapsedMilliseconds}ms.");
+        StringAssert.Contains(click.Message, "'text=Run'");
+        StringAssert.Contains(click.Message, "Locator(\".cell\").Nth(1).Locator(\"text=Run\")");
+        StringAssert.Contains(click.Message, "'text' selector");
+        StringAssert.Contains(click.Message, "HasText");
+
+        // A selector the page cannot run says nothing about whether the element is there, so the
+        // reads that take absence for an answer must not take this for one.
+        await Assert.ThrowsExceptionAsync<NotSupportedException>(() => locator.CountAsync());
+        await Assert.ThrowsExceptionAsync<NotSupportedException>(() => locator.IsVisibleAsync());
+        await Assert.ThrowsExceptionAsync<NotSupportedException>(() => locator.WaitForAsync(ElementState.Hidden));
+        await Assert.ThrowsExceptionAsync<NotSupportedException>(() => locator.WaitForAsync(ElementState.Detached));
+        await Assert.ThrowsExceptionAsync<NotSupportedException>(
+            () => Expect.That(locator).Not.ToBeVisibleAsync(new AssertionOptions { Timeout = 5_000 }));
+        await Assert.ThrowsExceptionAsync<NotSupportedException>(
+            () => Expect.That(locator).ToHaveCountAsync(0, new AssertionOptions { Timeout = 5_000 }));
+
+        // The steps written after it do not hide it, and the text hint is for text alone.
+        var xpath = await Assert.ThrowsExceptionAsync<NotSupportedException>(
+            () => page.Locator(".cell").Locator("xpath=//button").First.Locator("..").CountAsync());
+        StringAssert.Contains(xpath.Message, "'xpath=//button'");
+        StringAssert.Contains(xpath.Message, "'xpath' selector");
+        Assert.IsFalse(xpath.Message.Contains("HasText"), xpath.Message);
+
+        var afterParent = await Assert.ThrowsExceptionAsync<NotSupportedException>(
+            () => page.Locator("span").First.Locator("../text=Run").CountAsync());
+        StringAssert.Contains(afterParent.Message, "'text=Run'");
+
+        // What the message points to works.
+        await page.Locator(".cell").Nth(1).Locator("button", new LocatorOptions { HasText = "Run" }).ClickAsync();
+        Assert.AreEqual("run 1", await page.TitleAsync());
+    }
+
+    [TestMethod]
+    public async Task ChainedCssPrefix_IsPlainCss()
+    {
+        var page = await ContentAsync(Cells);
+
+        Assert.AreEqual(6, await page.Locator(".cell").Locator("css=span").CountAsync());
+        Assert.AreEqual("b1", await page.Locator(".cell").Nth(1).Locator("css=span").Last.TextContentAsync());
+        Assert.AreEqual("c0", await page.Locator("li").First.Locator("../../css=.cell").Last.Locator("css=span").First.TextContentAsync());
+    }
+
+    [TestMethod]
+    public async Task WaitFor_ThatRunsOutOfTime_ThrowsAWaitTimeout()
+    {
+        var page = await ContentAsync(Cells);
+
+        var missing = await Assert.ThrowsExceptionAsync<WaitTimeoutException>(
+            () => page.Locator(".missing").WaitForAsync(ElementState.Visible, 400));
+        Assert.AreEqual("WaitForAsync('Visible') timed out for selector '.missing'.", missing.Message);
+        Assert.AreEqual("Visible", missing.Condition);
+        Assert.AreEqual(TimeSpan.FromMilliseconds(400), missing.TimeoutDuration);
+
+        var chained = await Assert.ThrowsExceptionAsync<WaitTimeoutException>(
+            () => page.Locator(".cell").Nth(5).Locator("button").WaitForAsync(ElementState.Attached, 400));
+        Assert.AreEqual(
+            "WaitForAsync('Attached') timed out for Locator(\".cell\").Nth(5).Locator(\"button\").",
+            chained.Message);
+
+        // The same for the states an element that stays put never reaches.
+        await Assert.ThrowsExceptionAsync<WaitTimeoutException>(
+            () => page.Locator(".cell").First.WaitForAsync(ElementState.Hidden, 400));
+        await Assert.ThrowsExceptionAsync<WaitTimeoutException>(
+            () => page.Locator(".cell").First.Locator("button").WaitForAsync(ElementState.Detached, 400));
+
+        // A default timeout set on the locator is the one that runs out.
+        var byDefault = await Assert.ThrowsExceptionAsync<WaitTimeoutException>(
+            () => page.Locator(".missing", new LocatorOptions { Timeout = 400 }).WaitForAsync());
+        Assert.AreEqual(TimeSpan.FromMilliseconds(400), byDefault.TimeoutDuration);
+    }
+
+    [TestMethod]
+    public async Task AssertionFailures_NameTheChainTheyRead()
+    {
+        var page = await ContentAsync(Cells);
+        var options = new AssertionOptions { Timeout = 400 };
+
+        var chained = await Assert.ThrowsExceptionAsync<MotusAssertionException>(
+            () => Expect.That(page.Locator(".cell").Nth(1).Locator("span")).ToHaveCountAsync(3, options));
+        StringAssert.Contains(chained.Message, "Received: 2.");
+        StringAssert.Contains(chained.Message, " Locator: Locator(\".cell\").Nth(1).Locator(\"span\").");
+        Assert.IsFalse(chained.Message.Contains("Selector:"), chained.Message);
+        Assert.AreEqual(".cell", chained.Selector);
+
+        var filtered = await Assert.ThrowsExceptionAsync<MotusAssertionException>(
+            () => Expect.That(page.Locator(".cell", new LocatorOptions { HasText = "b0" })).ToHaveTextAsync("nothing", options));
+        StringAssert.Contains(filtered.Message, " Locator: Locator(\".cell\").Filter(HasText = \"b0\").");
+
+        // A locator with nothing chained reads as its selector, as it always has.
+        var plain = await Assert.ThrowsExceptionAsync<MotusAssertionException>(
+            () => Expect.That(page.Locator(".cell")).ToHaveCountAsync(4, options));
+        StringAssert.Contains(plain.Message, " Selector: .cell.");
+        Assert.IsFalse(plain.Message.Contains("Locator:"), plain.Message);
+    }
 }

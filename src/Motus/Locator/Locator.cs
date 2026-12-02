@@ -65,8 +65,10 @@ internal sealed class Locator : ILocator
         public abstract string Describe();
     }
 
-    // A CSS query run under each match, with its own shadow-piercing setting.
-    private sealed record DescendantStep(string Selector, bool PierceShadow) : ChainStep
+    // A CSS query run under each match, with its own shadow-piercing setting. Strategy is set when
+    // the selector was written for another strategy, which a chained query cannot run; the step
+    // then keeps the selector as written and resolving the locator refuses it.
+    private sealed record DescendantStep(string Selector, bool PierceShadow, string? Strategy = null) : ChainStep
     {
         public override string Describe() => $".Locator(\"{Selector}\")";
     }
@@ -305,6 +307,8 @@ internal sealed class Locator : ILocator
     // comparing remote object ids cannot do because each query hands out ids of its own.
     private async Task<Resolution> ResolveAsync(CancellationToken ct)
     {
+        ThrowIfChainedSelectorIsNotCss();
+
         var (prefix, expression) = ParsePrefix(_selector);
         var registry = _page.ContextInternal.SelectorStrategies;
 
@@ -333,6 +337,26 @@ internal sealed class Locator : ILocator
             return new Resolution(handles, EmptiedAtStep: -1, InputCount: 0);
 
         return await RunStepsInPageAsync(handles, step, ct).ConfigureAwait(false);
+    }
+
+    // Only CSS can be chained. Sent to the page, a selector written for another strategy fails to
+    // parse on every poll, and that failure reads as an element that is not there yet: an action
+    // retries it until its timeout and a wait for a hidden element takes it for absence. So it is
+    // refused here, before anything is sent, with an exception no retry loop catches.
+    private void ThrowIfChainedSelectorIsNotCss()
+    {
+        foreach (var step in _steps)
+        {
+            if (step is not DescendantStep { Strategy: { } strategy } query)
+                continue;
+
+            var message =
+                $"A chained locator takes a CSS selector, but '{query.Selector}' in {Description} is a '{strategy}' selector.";
+            if (strategy == "text")
+                message += " To match by text under another locator, chain a CSS selector and pass LocatorOptions.HasText.";
+
+            throw new NotSupportedException(message);
+        }
     }
 
     // -1 is the last match. Any other index outside the list matches nothing.
@@ -403,7 +427,8 @@ internal sealed class Locator : ILocator
     // The in-page half of resolution. It receives the matches as its arguments and applies each
     // step to the list the previous one left, keeping the first occurrence of an element and the
     // order it was found in: a query lists each match's descendants in document order, match by
-    // match. It returns the elements that remain, or, when a step leaves none, that step's
+    // match, with those inside shadow roots after the ones in the match's own tree when it
+    // pierces. It returns the elements that remain, or, when a step leaves none, that step's
     // position and how many elements went into it, as two numbers in place of elements.
     private string BuildStepsFunction(int firstStep)
     {
@@ -737,7 +762,15 @@ internal sealed class Locator : ILocator
         if (parentSteps > 0)
             added.Add(new ParentStep(parentSteps));
         if (!string.IsNullOrEmpty(remaining))
-            added.Add(new DescendantStep(remaining, options?.PierceShadow ?? _pierceShadow));
+        {
+            // The page runs a chained selector with querySelectorAll, so it is CSS, with or
+            // without the css= prefix.
+            var (prefix, expression) = ParsePrefix(remaining);
+            var pierce = options?.PierceShadow ?? _pierceShadow;
+            added.Add(prefix == "css"
+                ? new DescendantStep(expression, pierce)
+                : new DescendantStep(remaining, pierce, Strategy: prefix));
+        }
         if (FilterStep.From(options) is { } filter)
             added.Add(filter);
 
@@ -1411,39 +1444,45 @@ internal sealed class Locator : ILocator
         using var cts = BuildActionCts(timeout);
         var ct = cts.Token;
 
-        while (true)
+        // The timeout is caught around the whole loop. Nearly all of a wait is spent in the delay
+        // between polls, so that is where the cancellation almost always lands.
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            try
+            while (true)
             {
-                var satisfied = target switch
+                ct.ThrowIfCancellationRequested();
+                try
                 {
-                    ElementState.Attached => await TryResolveExistsAsync(ct).ConfigureAwait(false),
-                    ElementState.Detached => !await TryResolveExistsAsync(ct).ConfigureAwait(false),
-                    ElementState.Visible => await TryCheckVisibleAsync(ct).ConfigureAwait(false),
-                    ElementState.Hidden => await TryCheckHiddenAsync(ct).ConfigureAwait(false),
-                    _ => false,
-                };
-                if (satisfied) return;
+                    var satisfied = target switch
+                    {
+                        ElementState.Attached => await TryResolveExistsAsync(ct).ConfigureAwait(false),
+                        ElementState.Detached => !await TryResolveExistsAsync(ct).ConfigureAwait(false),
+                        ElementState.Visible => await TryCheckVisibleAsync(ct).ConfigureAwait(false),
+                        ElementState.Hidden => await TryCheckHiddenAsync(ct).ConfigureAwait(false),
+                        _ => false,
+                    };
+                    if (satisfied) return;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or MotusSelectorException
+                    && target is ElementState.Detached or ElementState.Hidden)
+                {
+                    return; // element not found satisfies Detached/Hidden
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or MotusSelectorException)
+                { /* not found, retry for Attached/Visible */ }
+
+                await Task.Delay(ActionabilityChecker.PollingIntervalMs, ct).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is InvalidOperationException or MotusSelectorException
-                && target is ElementState.Detached or ElementState.Hidden)
-            {
-                return; // element not found satisfies Detached/Hidden
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or MotusSelectorException)
-            { /* not found, retry for Attached/Visible */ }
-            catch (OperationCanceledException)
-            {
-                throw new WaitTimeoutException(
-                    condition: target.ToString(),
-                    timeoutDuration: TimeSpan.FromMilliseconds(timeout ?? _defaultTimeout ?? ActionabilityChecker.DefaultTimeoutMs),
-                    lastEvaluatedValue: null,
-                    message: _steps.Length == 0
-                        ? $"WaitForAsync('{target}') timed out for selector '{_selector}'."
-                        : $"WaitForAsync('{target}') timed out for {Description}.");
-            }
-            await Task.Delay(ActionabilityChecker.PollingIntervalMs, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw new WaitTimeoutException(
+                condition: target.ToString(),
+                timeoutDuration: TimeSpan.FromMilliseconds(timeout ?? _defaultTimeout ?? ActionabilityChecker.DefaultTimeoutMs),
+                lastEvaluatedValue: null,
+                message: _steps.Length == 0
+                    ? $"WaitForAsync('{target}') timed out for selector '{_selector}'."
+                    : $"WaitForAsync('{target}') timed out for {Description}.");
         }
     }
 
