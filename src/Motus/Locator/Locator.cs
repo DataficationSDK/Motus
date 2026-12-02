@@ -6,30 +6,38 @@ namespace Motus;
 internal sealed class Locator : ILocator
 {
     private readonly Page _page;
+
+    // The selector the chain starts from, resolved through its selector strategy. Everything
+    // written after it is a step in _steps.
     private readonly string _selector;
-    private readonly int? _nthIndex;  // null=strict single, 0=first, -1=last, n=nth
-    private readonly string? _hasText;
-    private readonly ILocator? _has;
-    private readonly ILocator? _hasNot;
+    private readonly bool _basePierceShadow;
+
+    // What was chained onto the base selector, in the order it was written. Each step applies to
+    // the matches the steps before it produced, so an index or a filter keeps its place in the chain.
+    private readonly ChainStep[] _steps;
+
     private readonly double? _defaultTimeout;
+
+    // The shadow-piercing setting the next chained query inherits when its own options leave it unset.
     private readonly bool _pierceShadow;
-    private readonly int _parentSteps;         // Number of ".." hops to walk from each base match.
-    private readonly string? _childSelector;   // CSS applied as a scoped descendant query after the parent walk.
 
     // The frame this locator resolves inside. Null means the page default, which is the main
     // frame's context in practice but is left unresolved so page-level locators keep sending no
     // explicit context id, exactly as they always have.
     private readonly Frame? _frameRoot;
 
+    // Built on first use: the in-page function that runs the steps after any leading index, which
+    // stays the same for every resolve of this locator.
+    private string? _stepsFunction;
+
     internal Locator(Page page, string selector, LocatorOptions? options = null)
     {
         _page = page;
         _selector = selector;
-        _hasText = options?.HasText;
-        _has = options?.Has;
-        _hasNot = options?.HasNot;
         _defaultTimeout = options?.Timeout;
-        _pierceShadow = options?.PierceShadow ?? true;
+        _basePierceShadow = options?.PierceShadow ?? true;
+        _pierceShadow = _basePierceShadow;
+        _steps = FilterStep.From(options) is { } filter ? [filter] : [];
     }
 
     internal Locator(Frame frame, string selector, LocatorOptions? options = null)
@@ -38,21 +46,98 @@ internal sealed class Locator : ILocator
         _frameRoot = frame;
     }
 
-    private Locator(Page page, Frame? frameRoot, string selector, int? nthIndex, string? hasText,
-        ILocator? has, ILocator? hasNot, double? defaultTimeout = null, bool pierceShadow = true,
-        int parentSteps = 0, string? childSelector = null)
+    private Locator(Locator source, ChainStep[] steps, double? defaultTimeout, bool pierceShadow, bool basePierceShadow)
     {
-        _page = page;
-        _frameRoot = frameRoot;
-        _selector = selector;
-        _nthIndex = nthIndex;
-        _hasText = hasText;
-        _has = has;
-        _hasNot = hasNot;
+        _page = source._page;
+        _frameRoot = source._frameRoot;
+        _selector = source._selector;
+        _basePierceShadow = basePierceShadow;
+        _steps = steps;
         _defaultTimeout = defaultTimeout;
         _pierceShadow = pierceShadow;
-        _parentSteps = parentSteps;
-        _childSelector = childSelector;
+    }
+
+    // --- Chain Steps ---
+
+    private abstract record ChainStep
+    {
+        // How the step reads when the chain is described in a message, in the form it was written.
+        public abstract string Describe();
+    }
+
+    // A CSS query run under each match, with its own shadow-piercing setting.
+    private sealed record DescendantStep(string Selector, bool PierceShadow) : ChainStep
+    {
+        public override string Describe() => $".Locator(\"{Selector}\")";
+    }
+
+    // A walk of the given number of levels up from each match through parentElement.
+    private sealed record ParentStep(int Levels) : ChainStep
+    {
+        public override string Describe() =>
+            $".Locator(\"{string.Join("/", Enumerable.Repeat("..", Levels))}\")";
+    }
+
+    // Keeps the match at the index, where -1 is the last one.
+    private sealed record IndexStep(int Index) : ChainStep
+    {
+        public override string Describe() => Index switch
+        {
+            0 => ".First",
+            -1 => ".Last",
+            _ => $".Nth({Index})",
+        };
+    }
+
+    // Keeps the matches whose text contains HasText. Has and HasNot travel with the step they were
+    // written on but take no part in resolution.
+    private sealed record FilterStep(string? HasText, ILocator? Has, ILocator? HasNot) : ChainStep
+    {
+        public static FilterStep? From(LocatorOptions? options) =>
+            options is not null && (options.HasText is not null || options.Has is not null || options.HasNot is not null)
+                ? new FilterStep(options.HasText, options.Has, options.HasNot)
+                : null;
+
+        public override string Describe() =>
+            HasText is null ? ".Filter()" : $".Filter(HasText = \"{HasText}\")";
+    }
+
+    private Locator Append(ChainStep step, LocatorOptions? options = null) =>
+        Append([step], options);
+
+    private Locator Append(IReadOnlyList<ChainStep> added, LocatorOptions? options)
+    {
+        var steps = new List<ChainStep>(_steps.Length + added.Count);
+        steps.AddRange(_steps);
+        foreach (var step in added)
+        {
+            // Consecutive walks up are one walk, which de-duplicates the same way and costs one hop.
+            if (step is ParentStep parent && steps.Count > 0 && steps[^1] is ParentStep previous)
+                steps[^1] = new ParentStep(previous.Levels + parent.Levels);
+            else
+                steps.Add(step);
+        }
+
+        return new Locator(this, [.. steps],
+            options?.Timeout ?? _defaultTimeout,
+            options?.PierceShadow ?? _pierceShadow,
+            _basePierceShadow);
+    }
+
+    // The chain as it was written, for messages. A locator with nothing chained reads as its
+    // selector alone, as it always has.
+    internal string Description => _steps.Length == 0 ? _selector : DescribePrefix(_steps.Length);
+
+    // The base and the first stepCount steps.
+    private string DescribePrefix(int stepCount)
+    {
+        if (stepCount <= 0)
+            return _selector;
+
+        var sb = new System.Text.StringBuilder($"Locator(\"{_selector}\")");
+        for (var i = 0; i < stepCount; i++)
+            sb.Append(_steps[i].Describe());
+        return sb.ToString();
     }
 
     // The frame this locator resolves against, falling back to the page's main frame.
@@ -188,92 +273,37 @@ internal sealed class Locator : ILocator
 
     // --- Core Resolution ---
 
-    private readonly record struct ResolveOutcome(
+    // What a locator resolves to. When nothing matched, EmptiedAtStep says where the chain ran out
+    // (-1 for the base selector, otherwise an index into _steps) and InputCount how many matches
+    // went into that step, which is what the not-found message reports.
+    private readonly record struct Resolution(
         IReadOnlyList<IElementHandle> Handles,
-        int BaseMatchCount);
+        int EmptiedAtStep,
+        int InputCount);
 
+    // The single-element path: the first of the matches that the count, the texts and the handles
+    // also see.
     private async Task<string> ResolveObjectIdCoreAsync(CancellationToken ct)
     {
-        var outcome = await ResolveBaseThenNavigateAsync(ct).ConfigureAwait(false);
-        var handles = outcome.Handles;
-        var postScopeCount = handles.Count;
-
-        // Apply hasText filter
-        if (_hasText is not null)
-        {
-            var filtered = new List<IElementHandle>();
-            foreach (var handle in handles)
-            {
-                var text = await handle.TextContentAsync(ct).ConfigureAwait(false);
-                if (text is not null && text.Contains(_hasText, StringComparison.Ordinal))
-                    filtered.Add(handle);
-            }
-            handles = filtered;
-        }
-
-        // Apply nth index selection
-        IElementHandle? selected;
-        if (_nthIndex is null)
-        {
-            if (handles.Count == 0)
-                throw BuildNotFound(outcome.BaseMatchCount, postScopeCount);
-            selected = handles[0];
-        }
-        else if (_nthIndex == -1)
-        {
-            if (handles.Count == 0)
-                throw BuildNotFound(outcome.BaseMatchCount, postScopeCount);
-            selected = handles[^1];
-        }
-        else
-        {
-            var idx = _nthIndex.Value;
-            if (idx < 0 || idx >= handles.Count)
-                throw BuildNotFound(outcome.BaseMatchCount, postScopeCount);
-            selected = handles[idx];
-        }
-
-        return ((ElementHandle)selected).ObjectId;
+        var resolution = await ResolveAsync(ct).ConfigureAwait(false);
+        if (resolution.Handles.Count == 0)
+            throw BuildNotFound(resolution);
+        return ((ElementHandle)resolution.Handles[0]).ObjectId;
     }
 
-    // Produces a targeted ElementNotFoundException for scoped chains. For an unscoped locator the
-    // default message is preserved. For a scoped chain we distinguish "parent matched nothing" from
-    // "parent matched but descendants were empty under every parent". The latter is the portaled-
-    // DOM failure mode that users hit with component libraries like Infragistics or MudBlazor.
-    private ElementNotFoundException BuildNotFound(int baseMatchCount, int postScopeCount)
-    {
-        if (_childSelector is null)
-            return new ElementNotFoundException(_selector, ContextUrl);
+    private async Task<IReadOnlyList<IElementHandle>> ResolveAllHandlesAsync(CancellationToken ct)
+        => (await ResolveAsync(ct).ConfigureAwait(false)).Handles;
 
-        if (baseMatchCount == 0)
-        {
-            var message = $"No element matches parent selector '{_selector}'. " +
-                          $"No descendant query was attempted for '{_childSelector}'.";
-            return new ElementNotFoundException(_selector, ContextUrl, message, innerException: null);
-        }
-
-        if (postScopeCount == 0)
-        {
-            var message = $"Parent '{_selector}' matched {baseMatchCount} element(s), but descendant " +
-                          $"selector '{_childSelector}' returned no matches under any of them. " +
-                          "If the descendant is rendered outside the parent's DOM subtree " +
-                          "(for example, in a portal), query from the page root instead.";
-            return new ElementNotFoundException(_selector, ContextUrl, message, innerException: null);
-        }
-
-        return new ElementNotFoundException(_selector, ContextUrl);
-    }
-
-    // Resolves the base selector via its strategy, then optionally applies nth selection on the base,
-    // walks ".." parents, and queries descendant selector. Returns the final candidate list along with
-    // the base match count so callers can tell "parent matched nothing" from "parent matched but every
-    // descendant query came back empty" for diagnostic purposes.
+    // Resolves the base selector through its strategy, then applies each step to the matches the
+    // steps before it produced, in the order they were written. Every read of the locator comes
+    // through here, so an action, a count and an assertion always agree on what it matches.
     //
-    // Nth-index semantics: when parent navigation or child scoping is present, _nthIndex applies to
-    // the BASE matches (so `.First.Locator("..")` walks up from the first base match). For unscoped
-    // locators we preserve the pre-existing behavior where _nthIndex is applied after hasText in
-    // ResolveObjectIdCoreAsync.
-    private async Task<ResolveOutcome> ResolveBaseThenNavigateAsync(CancellationToken ct)
+    // An index written straight after the base selector needs nothing from the page and is applied
+    // here. Everything after that runs in a single call in the page over all the matches at once:
+    // a chain costs the same two round trips whatever its length and however many elements each
+    // step matches, and an element reached from two parents is recognised as the same node, which
+    // comparing remote object ids cannot do because each query hands out ids of its own.
+    private async Task<Resolution> ResolveAsync(CancellationToken ct)
     {
         var (prefix, expression) = ParsePrefix(_selector);
         var registry = _page.ContextInternal.SelectorStrategies;
@@ -285,141 +315,49 @@ internal sealed class Locator : ILocator
         // locator built the moment it appears would otherwise fail for being early.
         await _page.WhenFrameReadyAsync(_frameRoot).ConfigureAwait(false);
 
-        var handles = await strategy!.ResolveAsync(expression, ResolutionFrame, _pierceShadow, ct).ConfigureAwait(false);
-        var baseMatchCount = handles.Count;
+        var handles = await strategy!.ResolveAsync(expression, ResolutionFrame, _basePierceShadow, ct).ConfigureAwait(false);
+        if (handles.Count == 0)
+            return new Resolution(handles, EmptiedAtStep: -1, InputCount: 0);
 
-        if (_parentSteps == 0 && _childSelector is null)
-            return new ResolveOutcome(handles, baseMatchCount);
-
-        // When parent/child navigation is active, a preceding .First/.Last/.Nth applies to the base
-        // matches (pre-walk). This matches user intent in patterns like `Locator(x).First.Locator("..")`.
-        if (_nthIndex is not null && handles.Count > 0)
+        var step = 0;
+        while (step < _steps.Length && _steps[step] is IndexStep index)
         {
-            IElementHandle picked;
-            if (_nthIndex == -1) picked = handles[^1];
-            else if (_nthIndex.Value >= 0 && _nthIndex.Value < handles.Count) picked = handles[_nthIndex.Value];
-            else throw new ElementNotFoundException(_selector, ContextUrl);
-            handles = new[] { picked };
+            var picked = PickIndex(handles, index.Index);
+            if (picked is null)
+                return new Resolution([], step, handles.Count);
+            handles = [picked];
+            step++;
         }
 
-        if (_parentSteps > 0)
-        {
-            var walked = new List<IElementHandle>(handles.Count);
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var h in handles)
-            {
-                var parent = await WalkParentsAsync(((ElementHandle)h).ObjectId, _parentSteps, ct).ConfigureAwait(false);
-                if (parent is null) continue;
-                if (seen.Add(parent.ObjectId))
-                    walked.Add(parent);
-            }
-            handles = walked;
-        }
+        if (step == _steps.Length)
+            return new Resolution(handles, EmptiedAtStep: -1, InputCount: 0);
 
-        if (_childSelector is not null)
-        {
-            // Issue per-parent descendant queries in parallel. CDP multiplexes commands so there is
-            // no head-of-line blocking; results are flattened in parent-list order and deduped by
-            // objectId to preserve stable iteration order across retries.
-            if (handles.Count == 0)
-            {
-                handles = [];
-            }
-            else if (handles.Count == 1)
-            {
-                handles = await QueryDescendantsAsync(((ElementHandle)handles[0]).ObjectId, _childSelector, _pierceShadow, ct).ConfigureAwait(false);
-                handles = DedupeHandlesInOrder(handles);
-            }
-            else
-            {
-                var tasks = new Task<IReadOnlyList<IElementHandle>>[handles.Count];
-                for (int i = 0; i < handles.Count; i++)
-                {
-                    var objectId = ((ElementHandle)handles[i]).ObjectId;
-                    tasks[i] = QueryDescendantsAsync(objectId, _childSelector, _pierceShadow, ct);
-                }
-                var perParent = await Task.WhenAll(tasks).ConfigureAwait(false);
-
-                var queried = new List<IElementHandle>();
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var list in perParent)
-                {
-                    foreach (var d in list)
-                    {
-                        if (seen.Add(((ElementHandle)d).ObjectId))
-                            queried.Add(d);
-                    }
-                }
-                handles = queried;
-            }
-        }
-
-        return new ResolveOutcome(handles, baseMatchCount);
+        return await RunStepsInPageAsync(handles, step, ct).ConfigureAwait(false);
     }
 
-    private static IReadOnlyList<IElementHandle> DedupeHandlesInOrder(IReadOnlyList<IElementHandle> source)
+    // -1 is the last match. Any other index outside the list matches nothing.
+    private static IElementHandle? PickIndex(IReadOnlyList<IElementHandle> handles, int index)
     {
-        if (source.Count <= 1) return source;
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var result = new List<IElementHandle>(source.Count);
-        foreach (var h in source)
-        {
-            if (seen.Add(((ElementHandle)h).ObjectId))
-                result.Add(h);
-        }
-        return result.Count == source.Count ? source : result;
+        if (index == -1)
+            return handles[^1];
+        return index >= 0 && index < handles.Count ? handles[index] : null;
     }
 
-    private async Task<ElementHandle?> WalkParentsAsync(string objectId, int steps, CancellationToken ct)
+    // Runs _steps from firstStep onward in the page, starting from the given matches, which are
+    // passed as the call's arguments.
+    private async Task<Resolution> RunStepsInPageAsync(
+        IReadOnlyList<IElementHandle> handles, int firstStep, CancellationToken ct)
     {
-        var result = await Session.SendAsync(
-            "Runtime.callFunctionOn",
-            new RuntimeCallFunctionOnParams(
-                FunctionDeclaration: "function(n) { var e = this; for (var i = 0; i < n && e; i++) { e = e.parentElement; } return e; }",
-                ObjectId: objectId,
-                Arguments: [new RuntimeCallArgument(Value: JsonSerializer.SerializeToElement(steps))],
-                ReturnByValue: false,
-                AwaitPromise: false),
-            CdpJsonContext.Default.RuntimeCallFunctionOnParams,
-            CdpJsonContext.Default.RuntimeCallFunctionOnResult,
-            ct).ConfigureAwait(false);
-
-        if (result.ExceptionDetails is not null)
-            throw new InvalidOperationException($"Parent navigation failed: {result.ExceptionDetails.Text}");
-
-        if (result.Result.ObjectId is null)
-            return null; // walked off the top (parentElement returned null)
-
-        return new ElementHandle(Session, result.Result.ObjectId);
-    }
-
-    private async Task<IReadOnlyList<IElementHandle>> QueryDescendantsAsync(
-        string objectId, string cssSelector, bool pierceShadow, CancellationToken ct)
-    {
-        var escaped = JsonEncodedText.Encode(cssSelector).ToString();
-        var js = pierceShadow
-            ? $$"""
-                function() {
-                    function queryShadow(root, sel) {
-                        var results = Array.from(root.querySelectorAll(sel));
-                        var all = root.querySelectorAll('*');
-                        for (var i = 0; i < all.length; i++) {
-                            var sr = all[i].shadowRoot;
-                            if (sr) results = results.concat(queryShadow(sr, sel));
-                        }
-                        return results;
-                    }
-                    return queryShadow(this, "{{escaped}}");
-                }
-                """
-            : $$"""function() { return Array.from(this.querySelectorAll("{{escaped}}")); }""";
+        var arguments = new RuntimeCallArgument[handles.Count];
+        for (var i = 0; i < handles.Count; i++)
+            arguments[i] = new RuntimeCallArgument(ObjectId: ((ElementHandle)handles[i]).ObjectId);
 
         var result = await Session.SendAsync(
             "Runtime.callFunctionOn",
             new RuntimeCallFunctionOnParams(
-                FunctionDeclaration: js,
-                ObjectId: objectId,
-                Arguments: null,
+                FunctionDeclaration: _stepsFunction ??= BuildStepsFunction(firstStep),
+                ObjectId: ((ElementHandle)handles[0]).ObjectId,
+                Arguments: arguments,
                 ReturnByValue: false,
                 AwaitPromise: false),
             CdpJsonContext.Default.RuntimeCallFunctionOnParams,
@@ -430,7 +368,7 @@ internal sealed class Locator : ILocator
             throw new InvalidOperationException($"Descendant query failed: {result.ExceptionDetails.Text}");
 
         if (result.Result.ObjectId is null)
-            return [];
+            return new Resolution([], firstStep, handles.Count);
 
         var props = await Session.SendAsync(
             "Runtime.getProperties",
@@ -439,13 +377,162 @@ internal sealed class Locator : ILocator
             CdpJsonContext.Default.RuntimeGetPropertiesResult,
             ct).ConfigureAwait(false);
 
-        var handles = new List<IElementHandle>();
+        var found = new List<IElementHandle>();
+        int? emptiedAt = null, inputCount = null;
         foreach (var prop in props.Result)
         {
-            if (int.TryParse(prop.Name, out _) && prop.Value?.ObjectId is not null)
-                handles.Add(new ElementHandle(Session, prop.Value.ObjectId));
+            if (!int.TryParse(prop.Name, out var position))
+                continue;
+            if (prop.Value?.ObjectId is not null)
+                found.Add(new ElementHandle(Session, prop.Value.ObjectId));
+            else if (prop.Value?.Value is { ValueKind: JsonValueKind.Number } number)
+            {
+                if (position == 0) emptiedAt = number.GetInt32();
+                else if (position == 1) inputCount = number.GetInt32();
+            }
         }
-        return handles;
+
+        if (found.Count > 0)
+            return new Resolution(found, EmptiedAtStep: -1, InputCount: 0);
+
+        return emptiedAt is int offset && inputCount is int count
+            ? new Resolution([], firstStep + offset, count)
+            : new Resolution([], firstStep, handles.Count);
+    }
+
+    // The in-page half of resolution. It receives the matches as its arguments and applies each
+    // step to the list the previous one left, keeping the first occurrence of an element and the
+    // order it was found in: a query lists each match's descendants in document order, match by
+    // match. It returns the elements that remain, or, when a step leaves none, that step's
+    // position and how many elements went into it, as two numbers in place of elements.
+    private string BuildStepsFunction(int firstStep)
+    {
+        var anyPierce = false;
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartArray();
+            for (var i = firstStep; i < _steps.Length; i++)
+            {
+                writer.WriteStartArray();
+                switch (_steps[i])
+                {
+                    case DescendantStep descendant:
+                        writer.WriteStringValue("query");
+                        writer.WriteStringValue(descendant.Selector);
+                        writer.WriteBooleanValue(descendant.PierceShadow);
+                        anyPierce |= descendant.PierceShadow;
+                        break;
+                    case ParentStep parent:
+                        writer.WriteStringValue("parent");
+                        writer.WriteNumberValue(parent.Levels);
+                        break;
+                    case IndexStep index:
+                        writer.WriteStringValue("index");
+                        writer.WriteNumberValue(index.Index);
+                        break;
+                    case FilterStep filter:
+                        writer.WriteStringValue("hasText");
+                        if (filter.HasText is null) writer.WriteNullValue();
+                        else writer.WriteStringValue(filter.HasText);
+                        break;
+                }
+                writer.WriteEndArray();
+            }
+            writer.WriteEndArray();
+        }
+
+        var program = System.Text.Encoding.UTF8.GetString(stream.ToArray());
+
+        // The shadow-walking query is left out when no step asks for it, so a chain that never
+        // pierces never walks a shadow root.
+        var shadowHelper = anyPierce
+            ? """
+                function queryShadow(root, sel) {
+                    var results = Array.from(root.querySelectorAll(sel));
+                    var all = root.querySelectorAll('*');
+                    for (var i = 0; i < all.length; i++) {
+                        var sr = all[i].shadowRoot;
+                        if (sr) results = results.concat(queryShadow(sr, sel));
+                    }
+                    return results;
+                }
+            """
+            : "";
+        var query = anyPierce
+            ? "step[2] ? queryShadow(current[i], step[1]) : current[i].querySelectorAll(step[1])"
+            : "current[i].querySelectorAll(step[1])";
+
+        return "function() {\n" + shadowHelper + "\n    var steps = " + program + ";\n" + $$"""
+                var current = Array.prototype.slice.call(arguments);
+                for (var s = 0; s < steps.length; s++) {
+                    var step = steps[s], next = [], seen = new Set(), i, j;
+                    if (step[0] === 'query') {
+                        for (i = 0; i < current.length; i++) {
+                            var found = {{query}};
+                            for (j = 0; j < found.length; j++) {
+                                if (!seen.has(found[j])) { seen.add(found[j]); next.push(found[j]); }
+                            }
+                        }
+                    } else if (step[0] === 'parent') {
+                        for (i = 0; i < current.length; i++) {
+                            var e = current[i];
+                            for (j = 0; j < step[1] && e; j++) e = e.parentElement;
+                            if (e && !seen.has(e)) { seen.add(e); next.push(e); }
+                        }
+                    } else if (step[0] === 'index') {
+                        var at = step[1] === -1 ? current.length - 1 : step[1];
+                        if (at >= 0 && at < current.length) next.push(current[at]);
+                    } else if (step[1] === null) {
+                        next = current;
+                    } else {
+                        for (i = 0; i < current.length; i++) {
+                            if ((current[i].textContent || '').indexOf(step[1]) !== -1) next.push(current[i]);
+                        }
+                    }
+                    if (next.length === 0) return [s, current.length];
+                    current = next;
+                }
+                return current;
+            }
+            """;
+    }
+
+    // Says where a chain came up empty. A locator with no query or parent step reports its selector
+    // the way it always has. Otherwise the message names the part of the chain that last matched
+    // something and the step that matched nothing after it, which keeps "the parent matched
+    // nothing" apart from "the parent matched but nothing under it did", the failure a portal
+    // causes. The exception carries the base selector as its Selector in every case.
+    private ElementNotFoundException BuildNotFound(Resolution resolution)
+    {
+        if (!_steps.Any(s => s is DescendantStep or ParentStep))
+            return new ElementNotFoundException(_selector, ContextUrl);
+
+        var at = resolution.EmptiedAtStep;
+
+        if (at >= 0 && _steps[at] is DescendantStep emptyQuery)
+        {
+            var message = $"Parent '{DescribePrefix(at)}' matched {resolution.InputCount} element(s), but descendant " +
+                          $"selector '{emptyQuery.Selector}' returned no matches under any of them. " +
+                          "If the descendant is rendered outside the parent's DOM subtree " +
+                          "(for example, in a portal), query from the page root instead.";
+            return new ElementNotFoundException(_selector, ContextUrl, message, innerException: null);
+        }
+
+        var nextQuery = Array.FindIndex(_steps, at + 1, s => s is DescendantStep);
+        if (nextQuery >= 0)
+        {
+            var message = $"No element matches parent selector '{DescribePrefix(at + 1)}'. " +
+                          $"No descendant query was attempted for '{((DescendantStep)_steps[nextQuery]).Selector}'.";
+            return new ElementNotFoundException(_selector, ContextUrl, message, innerException: null);
+        }
+
+        if (at < 0)
+            return new ElementNotFoundException(_selector, ContextUrl);
+
+        var leftNone = $"No element found for {Description}: '{DescribePrefix(at)}' matched " +
+                       $"{resolution.InputCount} element(s), and {_steps[at].Describe()} left none.";
+        return new ElementNotFoundException(_selector, ContextUrl, leftNone, innerException: null);
     }
 
     private async Task<T> EvalOnElementAsync<T>(string objectId, string jsFunction,
@@ -619,48 +706,42 @@ internal sealed class Locator : ILocator
 
     // --- Chaining Properties ---
 
-    public ILocator First => new Locator(_page, _frameRoot, _selector, 0, _hasText, _has, _hasNot, _defaultTimeout, _pierceShadow, _parentSteps, _childSelector);
+    public ILocator First => Append(new IndexStep(0));
 
-    public ILocator Last => new Locator(_page, _frameRoot, _selector, -1, _hasText, _has, _hasNot, _defaultTimeout, _pierceShadow, _parentSteps, _childSelector);
+    public ILocator Last => Append(new IndexStep(-1));
 
-    public ILocator Nth(int index) => new Locator(_page, _frameRoot, _selector, index, _hasText, _has, _hasNot, _defaultTimeout, _pierceShadow, _parentSteps, _childSelector);
+    public ILocator Nth(int index) => Append(new IndexStep(index));
 
-    public ILocator Filter(LocatorOptions? options = null) =>
-        new Locator(_page, _frameRoot, _selector, _nthIndex,
-            options?.HasText ?? _hasText,
-            options?.Has ?? _has,
-            options?.HasNot ?? _hasNot,
-            options?.Timeout ?? _defaultTimeout,
-            options?.PierceShadow ?? _pierceShadow,
-            _parentSteps, _childSelector);
+    public ILocator Filter(LocatorOptions? options = null)
+    {
+        var filter = FilterStep.From(options);
+        ChainStep[] steps = filter is null ? _steps : [.. _steps, filter];
+        var timeout = options?.Timeout ?? _defaultTimeout;
+
+        if (options?.PierceShadow is not bool pierce)
+            return new Locator(this, steps, timeout, _pierceShadow, _basePierceShadow);
+
+        // A filter runs no query of its own, so its shadow-piercing setting is about the locator it
+        // narrows: it applies to every query in the chain so far and to those chained after it.
+        steps = [.. steps.Select(s => s is DescendantStep query ? query with { PierceShadow = pierce } : s)];
+        return new Locator(this, steps, timeout, pierce, pierce);
+    }
 
     ILocator ILocator.Locator(string selector, LocatorOptions? options = null)
     {
         var (parentSteps, remaining) = ParseParentPrefix(selector);
 
-        // Parent navigation after a child selector would need a general DOM-scoping model we don't
-        // have yet. Surface a clear error rather than silently compose garbage.
-        if (parentSteps > 0 && _childSelector is not null)
-            throw new InvalidOperationException(
-                "Cannot navigate with '..' after a child selector has been chained. " +
-                "Rebuild the locator from the page and apply '..' before any descendant selector.");
+        // The options belong to this call: its shadow-piercing setting is the query's own, and its
+        // filters narrow what this call matches, not what the chain before it matched.
+        var added = new List<ChainStep>(3);
+        if (parentSteps > 0)
+            added.Add(new ParentStep(parentSteps));
+        if (!string.IsNullOrEmpty(remaining))
+            added.Add(new DescendantStep(remaining, options?.PierceShadow ?? _pierceShadow));
+        if (FilterStep.From(options) is { } filter)
+            added.Add(filter);
 
-        var newChildSelector = string.IsNullOrEmpty(remaining)
-            ? _childSelector
-            : _childSelector is null
-                ? remaining
-                : _childSelector + " " + remaining;
-
-        var newPierceShadow = options?.PierceShadow ?? _pierceShadow;
-        var newHasText = options?.HasText ?? _hasText;
-        var newHas = options?.Has ?? _has;
-        var newHasNot = options?.HasNot ?? _hasNot;
-        var newTimeout = options?.Timeout ?? _defaultTimeout;
-
-        return new Locator(
-            _page, _frameRoot, _selector, _nthIndex, newHasText, newHas, newHasNot,
-            newTimeout, newPierceShadow,
-            _parentSteps + parentSteps, newChildSelector);
+        return Append(added, options);
     }
 
     // Parses a leading chain of ".." segments ("..", "../..", "../../..") with an optional remaining
@@ -775,7 +856,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 PointerActionFlags,
-                _selector, cts.Token, ScrollIntoViewAsync).ConfigureAwait(false);
+                _selector, cts.Token, ScrollIntoViewAsync, Description).ConfigureAwait(false);
             var box = await GetBoundingBoxOrThrowAsync(objectId, cts.Token).ConfigureAwait(false);
             await _page.Mouse.ClickAsync(box.X + box.Width / 2, box.Y + box.Height / 2, options).ConfigureAwait(false);
         }).ConfigureAwait(false);
@@ -789,7 +870,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 PointerActionFlags,
-                _selector, cts.Token, ScrollIntoViewAsync).ConfigureAwait(false);
+                _selector, cts.Token, ScrollIntoViewAsync, Description).ConfigureAwait(false);
             var box = await GetBoundingBoxOrThrowAsync(objectId, cts.Token).ConfigureAwait(false);
             await _page.Mouse.DblClickAsync(box.X + box.Width / 2, box.Y + box.Height / 2).ConfigureAwait(false);
         }).ConfigureAwait(false);
@@ -803,7 +884,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 ActionabilityFlags.Visible | ActionabilityFlags.Enabled | ActionabilityFlags.Editable,
-                _selector, cts.Token).ConfigureAwait(false);
+                _selector, cts.Token, description: Description).ConfigureAwait(false);
             await EvalOnElementVoidAsync(objectId,
                 """
                 function(value) {
@@ -826,7 +907,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 ActionabilityFlags.Visible | ActionabilityFlags.Enabled | ActionabilityFlags.Editable,
-                _selector, cts.Token).ConfigureAwait(false);
+                _selector, cts.Token, description: Description).ConfigureAwait(false);
             await EvalOnElementVoidAsync(objectId,
                 """
                 function() {
@@ -847,7 +928,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 ActionabilityFlags.Visible | ActionabilityFlags.Enabled | ActionabilityFlags.Editable,
-                _selector, cts.Token).ConfigureAwait(false);
+                _selector, cts.Token, description: Description).ConfigureAwait(false);
             await EvalOnElementVoidAsync(objectId, "function() { this.focus(); }", null, cts.Token).ConfigureAwait(false);
             await _page.Keyboard.TypeAsync(text, options).ConfigureAwait(false);
         }).ConfigureAwait(false);
@@ -861,7 +942,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 ActionabilityFlags.Visible | ActionabilityFlags.Enabled,
-                _selector, cts.Token).ConfigureAwait(false);
+                _selector, cts.Token, description: Description).ConfigureAwait(false);
             await EvalOnElementVoidAsync(objectId, "function() { this.focus(); }", null, cts.Token).ConfigureAwait(false);
             await _page.Keyboard.PressAsync(key, options).ConfigureAwait(false);
         }).ConfigureAwait(false);
@@ -916,7 +997,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 ActionabilityFlags.Visible | ActionabilityFlags.Enabled,
-                _selector, cts.Token).ConfigureAwait(false);
+                _selector, cts.Token, description: Description).ConfigureAwait(false);
 
             var (isRadio, isChecked) = await ReadCheckedStateAsync(objectId, cts.Token).ConfigureAwait(false);
             if (isChecked == target)
@@ -929,7 +1010,7 @@ internal sealed class Locator : ILocator
             objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 PointerActionFlags,
-                _selector, cts.Token, ScrollIntoViewAsync).ConfigureAwait(false);
+                _selector, cts.Token, ScrollIntoViewAsync, Description).ConfigureAwait(false);
 
             var box = await GetBoundingBoxOrThrowAsync(objectId, cts.Token).ConfigureAwait(false);
             await _page.Mouse.ClickAsync(box.X + box.Width / 2, box.Y + box.Height / 2).ConfigureAwait(false);
@@ -964,7 +1045,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 ActionabilityFlags.Visible | ActionabilityFlags.Enabled,
-                _selector, cts.Token).ConfigureAwait(false);
+                _selector, cts.Token, description: Description).ConfigureAwait(false);
             return await EvalOnElementAsync<string[]>(objectId,
                 """
                 function(values) {
@@ -992,7 +1073,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 ActionabilityFlags.Visible | ActionabilityFlags.Enabled,
-                _selector, cts.Token).ConfigureAwait(false);
+                _selector, cts.Token, description: Description).ConfigureAwait(false);
             // The browser stores the paths and reads the bytes lazily, possibly long
             // after this call returns (e.g. a change handler awaiting file.arrayBuffer(),
             // or a framework streaming the file to a server). The backing files must
@@ -1029,7 +1110,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 ActionabilityFlags.Visible | ActionabilityFlags.ScrollIntoView | ActionabilityFlags.Stable | ActionabilityFlags.ReceivesEvents,
-                _selector, cts.Token, ScrollIntoViewAsync).ConfigureAwait(false);
+                _selector, cts.Token, ScrollIntoViewAsync, Description).ConfigureAwait(false);
             var box = await GetBoundingBoxOrThrowAsync(objectId, cts.Token).ConfigureAwait(false);
             await _page.Mouse.MoveAsync(box.X + box.Width / 2, box.Y + box.Height / 2).ConfigureAwait(false);
         }).ConfigureAwait(false);
@@ -1041,7 +1122,7 @@ internal sealed class Locator : ILocator
         var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
             _page, Session, ResolveObjectIdCoreAsync,
             ActionabilityFlags.None,
-            _selector, cts.Token).ConfigureAwait(false);
+            _selector, cts.Token, description: Description).ConfigureAwait(false);
         await EvalOnElementVoidAsync(objectId, "function() { this.focus(); }", null, cts.Token).ConfigureAwait(false);
     }
 
@@ -1053,7 +1134,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 PointerActionFlags,
-                _selector, cts.Token, ScrollIntoViewAsync).ConfigureAwait(false);
+                _selector, cts.Token, ScrollIntoViewAsync, Description).ConfigureAwait(false);
             var box = await GetBoundingBoxOrThrowAsync(objectId, cts.Token).ConfigureAwait(false);
             await _page.Touchscreen.TapAsync(box.X + box.Width / 2, box.Y + box.Height / 2).ConfigureAwait(false);
         }).ConfigureAwait(false);
@@ -1065,7 +1146,7 @@ internal sealed class Locator : ILocator
         var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
             _page, Session, ResolveObjectIdCoreAsync,
             ActionabilityFlags.None,
-            _selector, cts.Token).ConfigureAwait(false);
+            _selector, cts.Token, description: Description).ConfigureAwait(false);
         await ScrollIntoViewAsync(objectId, cts.Token).ConfigureAwait(false);
     }
 
@@ -1075,7 +1156,7 @@ internal sealed class Locator : ILocator
         var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
             _page, Session, ResolveObjectIdCoreAsync,
             ActionabilityFlags.Visible,
-            _selector, cts.Token).ConfigureAwait(false);
+            _selector, cts.Token, description: Description).ConfigureAwait(false);
         var box = await GetBoundingBoxOrThrowAsync(objectId, cts.Token).ConfigureAwait(false);
 
         var format = options?.Type == ScreenshotType.Jpeg ? "jpeg" : "png";
@@ -1358,7 +1439,9 @@ internal sealed class Locator : ILocator
                     condition: target.ToString(),
                     timeoutDuration: TimeSpan.FromMilliseconds(timeout ?? _defaultTimeout ?? ActionabilityChecker.DefaultTimeoutMs),
                     lastEvaluatedValue: null,
-                    message: $"WaitForAsync('{target}') timed out for selector '{_selector}'.");
+                    message: _steps.Length == 0
+                        ? $"WaitForAsync('{target}') timed out for selector '{_selector}'."
+                        : $"WaitForAsync('{target}') timed out for {Description}.");
             }
             await Task.Delay(ActionabilityChecker.PollingIntervalMs, ct).ConfigureAwait(false);
         }
@@ -1442,11 +1525,5 @@ internal sealed class Locator : ILocator
     {
         using var cts = BuildActionCts(null);
         return await ResolveAllHandlesAsync(cts.Token).ConfigureAwait(false);
-    }
-
-    private async Task<IReadOnlyList<IElementHandle>> ResolveAllHandlesAsync(CancellationToken ct)
-    {
-        var outcome = await ResolveBaseThenNavigateAsync(ct).ConfigureAwait(false);
-        return outcome.Handles;
     }
 }

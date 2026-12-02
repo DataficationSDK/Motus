@@ -56,10 +56,8 @@ public class LocatorScopingBenchmark
         var page = await CreatePageAsync();
         var locator = page.Locator(".row").Locator(".cell");
 
-        // Respond to whatever ids the transport assigns — not FIFO — so the 500
-        // parallel descendant queries don't get content-shape mismatches when the
-        // threadpool interleaves cFO sends from the outer loop with getProps
-        // sends from cFO continuations.
+        // Respond to whatever ids the transport assigns, not in FIFO order, so the answer to
+        // each call is chosen by what it asked for.
         _socket.SetHandler(envelope =>
         {
             var id = envelope.GetProperty("id").GetInt32();
@@ -69,12 +67,12 @@ public class LocatorScopingBenchmark
             {
                 // Strategy resolve for `.row` returns the 500 row element handles.
                 "Runtime.evaluate" => BuildBaseEval(id),
-                // The base's Runtime.getProperties (for the row NodeList) returns 500 row elements;
-                // each descendant query's Runtime.getProperties returns a single cell element. The
-                // socket disambiguates by inspecting the requested objectId.
+                // The base's Runtime.getProperties (for the row array) returns 500 row elements;
+                // the descendant query's Runtime.getProperties returns one cell per row argument
+                // the query was handed. The socket disambiguates by inspecting the objectId.
                 "Runtime.getProperties" => BuildGetProperties(id, envelope),
-                // Descendant query: Runtime.callFunctionOn returns a NodeList object id tied to the
-                // parent's row index so the subsequent getProperties can resolve to a unique cell.
+                // Descendant query: one Runtime.callFunctionOn over every row, returning an array
+                // whose contents depend on the rows it was given.
                 "Runtime.callFunctionOn" => BuildCallFunctionOn(id, envelope),
                 _ => throw new InvalidOperationException($"Unexpected CDP method in benchmark: {method}"),
             };
@@ -85,6 +83,7 @@ public class LocatorScopingBenchmark
         sw.Stop();
 
         Assert.AreEqual(RowCount, count, "Every row should contribute exactly one distinct cell.");
+        Assert.AreEqual(RowCount, _cellsQueried, "The descendant query was not handed every row.");
         Console.WriteLine($"ScopedChain_{RowCount}Rows wall-clock: {sw.ElapsedMilliseconds} ms");
         Assert.IsTrue(sw.ElapsedMilliseconds < BudgetMs,
             $"Scoped chain resolution for {RowCount} rows took {sw.ElapsedMilliseconds} ms, budget {BudgetMs} ms.");
@@ -93,7 +92,7 @@ public class LocatorScopingBenchmark
     private static string BuildBaseEval(int id)
         => @"{""id"": " + id + @", ""sessionId"": ""session-1"", ""result"": {""result"": {""type"": ""object"", ""objectId"": ""arr-rows""}}}";
 
-    private static string BuildGetProperties(int id, JsonElement envelope)
+    private string BuildGetProperties(int id, JsonElement envelope)
     {
         var targetObjectId = envelope.GetProperty("params").GetProperty("objectId").GetString()!;
         if (targetObjectId == "arr-rows")
@@ -103,17 +102,23 @@ public class LocatorScopingBenchmark
             return @"{""id"": " + id + @", ""sessionId"": ""session-1"", ""result"": {""result"": [" + rowItems + @", {""name"": ""length"", ""value"": {""type"": ""number"", ""value"": " + RowCount + @"}}]}}";
         }
 
-        // targetObjectId is "arr-cells-N" for some N in 0..499.
-        var suffix = targetObjectId["arr-cells-".Length..];
-        return @"{""id"": " + id + @", ""sessionId"": ""session-1"", ""result"": {""result"": [{""name"": ""0"", ""value"": {""type"": ""object"", ""objectId"": ""cell-" + suffix + @"""}}, {""name"": ""length"", ""value"": {""type"": ""number"", ""value"": 1}}]}}";
+        // targetObjectId is "arr-cells": one cell per row the query was handed.
+        var cellItems = string.Join(", ", Enumerable.Range(0, _cellsQueried)
+            .Select(i => @"{""name"": """ + i + @""", ""value"": {""type"": ""object"", ""objectId"": ""cell-" + i + @"""}}"));
+        return @"{""id"": " + id + @", ""sessionId"": ""session-1"", ""result"": {""result"": [" + cellItems + @", {""name"": ""length"", ""value"": {""type"": ""number"", ""value"": " + _cellsQueried + @"}}]}}";
     }
 
-    private static string BuildCallFunctionOn(int id, JsonElement envelope)
+    // The number of distinct rows the descendant query was handed as arguments.
+    private int _cellsQueried;
+
+    private string BuildCallFunctionOn(int id, JsonElement envelope)
     {
-        var parentObjectId = envelope.GetProperty("params").GetProperty("objectId").GetString()!;
-        // Parent objectId is "row-N"; map to "arr-cells-N".
-        var suffix = parentObjectId["row-".Length..];
-        return @"{""id"": " + id + @", ""sessionId"": ""session-1"", ""result"": {""result"": {""type"": ""object"", ""objectId"": ""arr-cells-" + suffix + @"""}}}";
+        _cellsQueried = envelope.GetProperty("params").GetProperty("arguments").EnumerateArray()
+            .Select(a => a.GetProperty("objectId").GetString())
+            .Where(oid => oid is not null && oid.StartsWith("row-", StringComparison.Ordinal))
+            .Distinct()
+            .Count();
+        return @"{""id"": " + id + @", ""sessionId"": ""session-1"", ""result"": {""result"": {""type"": ""object"", ""objectId"": ""arr-cells""}}}";
     }
 
 }

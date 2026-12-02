@@ -38,7 +38,8 @@ internal static class ActionabilityChecker
         ActionabilityFlags flags,
         string selector,
         CancellationToken ct,
-        Func<string, CancellationToken, Task<bool>>? scrollIntoView = null)
+        Func<string, CancellationToken, Task<bool>>? scrollIntoView = null,
+        string? description = null)
     {
         string lastCheckName = "resolve";
         string? lastCheckDetail = null;
@@ -152,7 +153,11 @@ internal static class ActionabilityChecker
         }
         catch (OperationCanceledException)
         {
-            var message = $"Actionability check '{lastCheckName}' timed out for selector '{selector}'.";
+            // The exception's Selector stays the selector the locator started from; the message names
+            // the whole chain when there is more to it than that.
+            var message = description is null || description == selector
+                ? $"Actionability check '{lastCheckName}' timed out for selector '{selector}'."
+                : $"Actionability check '{lastCheckName}' timed out for {description}.";
             if (lastCheckDetail is not null)
                 message += $" {lastCheckDetail}";
 

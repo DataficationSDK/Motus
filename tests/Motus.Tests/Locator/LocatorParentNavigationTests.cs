@@ -100,7 +100,29 @@ public class LocatorParentNavigationTests
         Assert.AreEqual(string.Empty, remaining);
     }
 
-    // --- Integration tests via FakeCdpSocket ---
+    // --- Resolution via FakeCdpSocket ---
+
+    // Steps after the base selector run in one Runtime.callFunctionOn, which returns an array of
+    // the elements that remain; Runtime.getProperties then reads that array back.
+    private void QueueStepsCall(int id, string arrayObjectId) =>
+        _socket.QueueResponse(@"{""id"": " + id + @", ""sessionId"": ""session-1"", ""result"": {""result"": {""type"": ""object"", ""objectId"": """ + arrayObjectId + @"""}}}");
+
+    private void QueueElements(int id, params string[] objectIds)
+    {
+        var items = string.Join(", ", objectIds.Select((oid, i) =>
+            @"{""name"": """ + i + @""", ""value"": {""type"": ""object"", ""objectId"": """ + oid + @"""}}"));
+        var prefix = objectIds.Length == 0 ? "" : items + ", ";
+        _socket.QueueResponse(@"{""id"": " + id + @", ""sessionId"": ""session-1"", ""result"": {""result"": [" + prefix +
+            @"{""name"": ""length"", ""value"": {""type"": ""number"", ""value"": " + objectIds.Length + @"}}]}}");
+    }
+
+    // The function the steps call ran, read out of the sent message so the JSON escaping of the
+    // message does not get in the way of matching the program inside it.
+    private string StepsFunction(int occurrence = 0)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(_socket.GetSentJson("Runtime.callFunctionOn", occurrence));
+        return doc.RootElement.GetProperty("params").GetProperty("functionDeclaration").GetString()!;
+    }
 
     [TestMethod]
     public async Task LocatorDotDot_WalksUpOneParent()
@@ -108,23 +130,24 @@ public class LocatorParentNavigationTests
         var page = await CreatePageAsync();
         var locator = page.Locator("#child").Locator("..");
 
-        // Base resolve: Runtime.evaluate → array objectId, then getProperties → one child element
+        // Base resolve: Runtime.evaluate returns an array, getProperties lists one child element.
         _socket.QueueResponse("""{"id": 9, "sessionId": "session-1", "result": {"result": {"type": "object", "objectId": "arr-child"}}}""");
-        _socket.QueueResponse("""{"id": 10, "sessionId": "session-1", "result": {"result": [{"name": "0", "value": {"type": "object", "objectId": "child-1"}}, {"name": "length", "value": {"type": "number", "value": 1}}]}}""");
+        QueueElements(10, "child-1");
 
-        // Parent walk: Runtime.callFunctionOn on child-1 → parent-1
-        _socket.QueueResponse("""{"id": 11, "sessionId": "session-1", "result": {"result": {"type": "object", "objectId": "parent-1"}}}""");
+        // The walk runs in the page from child-1 and returns the parent in an array.
+        QueueStepsCall(11, "arr-parent");
+        QueueElements(12, "parent-1");
 
-        // TextContent on parent-1: Runtime.callFunctionOn → "parent text"
-        _socket.QueueResponse("""{"id": 12, "sessionId": "session-1", "result": {"result": {"type": "string", "value": "parent text"}}}""");
+        // TextContent on parent-1.
+        _socket.QueueResponse("""{"id": 13, "sessionId": "session-1", "result": {"result": {"type": "string", "value": "parent text"}}}""");
 
         var text = await locator.TextContentAsync();
         Assert.AreEqual("parent text", text);
 
-        // Sanity check: parent-walk call used our callFunctionOn with a parentElement loop
         var walkCall = _socket.GetSentJson("Runtime.callFunctionOn");
-        StringAssert.Contains(walkCall, "parentElement", StringComparison.Ordinal);
         StringAssert.Contains(walkCall, "\"objectId\":\"child-1\"", StringComparison.Ordinal);
+        StringAssert.Contains(StepsFunction(), "parentElement", StringComparison.Ordinal);
+        StringAssert.Contains(StepsFunction(), "[[\"parent\",1]]", StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -133,22 +156,33 @@ public class LocatorParentNavigationTests
         var page = await CreatePageAsync();
         var locator = page.Locator("#grandchild").Locator("../..");
 
-        // Base resolve
         _socket.QueueResponse("""{"id": 9, "sessionId": "session-1", "result": {"result": {"type": "object", "objectId": "arr-gc"}}}""");
-        _socket.QueueResponse("""{"id": 10, "sessionId": "session-1", "result": {"result": [{"name": "0", "value": {"type": "object", "objectId": "gc-1"}}, {"name": "length", "value": {"type": "number", "value": 1}}]}}""");
-
-        // Single parent-walk call with steps=2 → grandparent
-        _socket.QueueResponse("""{"id": 11, "sessionId": "session-1", "result": {"result": {"type": "object", "objectId": "grandparent-1"}}}""");
-
-        // TextContent on grandparent-1
-        _socket.QueueResponse("""{"id": 12, "sessionId": "session-1", "result": {"result": {"type": "string", "value": "grandparent"}}}""");
+        QueueElements(10, "gc-1");
+        QueueStepsCall(11, "arr-grandparent");
+        QueueElements(12, "grandparent-1");
+        _socket.QueueResponse("""{"id": 13, "sessionId": "session-1", "result": {"result": {"type": "string", "value": "grandparent"}}}""");
 
         var text = await locator.TextContentAsync();
         Assert.AreEqual("grandparent", text);
 
-        // The parent-walk call should carry steps=2 as the argument
-        var walkCall = _socket.GetSentJson("Runtime.callFunctionOn");
-        StringAssert.Contains(walkCall, "\"value\":2", StringComparison.Ordinal);
+        // One walk of two levels, not two walks.
+        StringAssert.Contains(StepsFunction(), "[[\"parent\",2]]", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task ConsecutiveDotDotCalls_AreOneWalk()
+    {
+        var page = await CreatePageAsync();
+        var locator = page.Locator("#grandchild").Locator("..").Locator("..");
+
+        _socket.QueueResponse("""{"id": 9, "sessionId": "session-1", "result": {"result": {"type": "object", "objectId": "arr-gc"}}}""");
+        QueueElements(10, "gc-1");
+        QueueStepsCall(11, "arr-grandparent");
+        QueueElements(12, "grandparent-1");
+        _socket.QueueResponse("""{"id": 13, "sessionId": "session-1", "result": {"result": {"type": "string", "value": "grandparent"}}}""");
+
+        Assert.AreEqual("grandparent", await locator.TextContentAsync());
+        StringAssert.Contains(StepsFunction(), "[[\"parent\",2]]", StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -159,19 +193,23 @@ public class LocatorParentNavigationTests
 
         // Base resolve returns TWO cells
         _socket.QueueResponse("""{"id": 9, "sessionId": "session-1", "result": {"result": {"type": "object", "objectId": "arr-cells"}}}""");
-        _socket.QueueResponse("""{"id": 10, "sessionId": "session-1", "result": {"result": [{"name": "0", "value": {"type": "object", "objectId": "cell-A"}}, {"name": "1", "value": {"type": "object", "objectId": "cell-B"}}, {"name": "length", "value": {"type": "number", "value": 2}}]}}""");
+        QueueElements(10, "cell-A", "cell-B");
 
-        // Parent-walk should only run on the FIRST cell (.First applied before walk)
-        _socket.QueueResponse("""{"id": 11, "sessionId": "session-1", "result": {"result": {"type": "object", "objectId": "row-A"}}}""");
-
-        // TextContent on row-A
-        _socket.QueueResponse("""{"id": 12, "sessionId": "session-1", "result": {"result": {"type": "string", "value": "row A"}}}""");
+        // The index right after the base is applied without asking the page, so the walk starts
+        // from the first cell alone.
+        QueueStepsCall(11, "arr-row");
+        QueueElements(12, "row-A");
+        _socket.QueueResponse("""{"id": 13, "sessionId": "session-1", "result": {"result": {"type": "string", "value": "row A"}}}""");
 
         var text = await locator.TextContentAsync();
         Assert.AreEqual("row A", text);
 
         var walkCall = _socket.GetSentJson("Runtime.callFunctionOn");
         StringAssert.Contains(walkCall, "\"objectId\":\"cell-A\"", StringComparison.Ordinal);
+        Assert.IsFalse(walkCall.Contains("cell-B", StringComparison.Ordinal),
+            "The walk was handed the second cell as well as the first.");
+        Assert.IsFalse(StepsFunction().Contains("\"index\"", StringComparison.Ordinal),
+            "The leading index was sent to the page instead of applied to the base matches.");
     }
 
     [TestMethod]
@@ -180,27 +218,19 @@ public class LocatorParentNavigationTests
         var page = await CreatePageAsync();
         var locator = page.Locator("#child").Locator("..").Locator(".sibling");
 
-        // Base resolve
         _socket.QueueResponse("""{"id": 9, "sessionId": "session-1", "result": {"result": {"type": "object", "objectId": "arr-child"}}}""");
-        _socket.QueueResponse("""{"id": 10, "sessionId": "session-1", "result": {"result": [{"name": "0", "value": {"type": "object", "objectId": "child-1"}}, {"name": "length", "value": {"type": "number", "value": 1}}]}}""");
+        QueueElements(10, "child-1");
 
-        // Parent walk
-        _socket.QueueResponse("""{"id": 11, "sessionId": "session-1", "result": {"result": {"type": "object", "objectId": "parent-1"}}}""");
-
-        // Descendant query: Runtime.callFunctionOn on parent-1 → array objectId
-        _socket.QueueResponse("""{"id": 12, "sessionId": "session-1", "result": {"result": {"type": "object", "objectId": "arr-siblings"}}}""");
-        // Runtime.getProperties → sibling elements
-        _socket.QueueResponse("""{"id": 13, "sessionId": "session-1", "result": {"result": [{"name": "0", "value": {"type": "object", "objectId": "sibling-1"}}, {"name": "length", "value": {"type": "number", "value": 1}}]}}""");
-
-        // TextContent on sibling-1
-        _socket.QueueResponse("""{"id": 14, "sessionId": "session-1", "result": {"result": {"type": "string", "value": "sibling"}}}""");
+        // The walk and the query run in the same call, in the order they were written.
+        QueueStepsCall(11, "arr-siblings");
+        QueueElements(12, "sibling-1");
+        _socket.QueueResponse("""{"id": 13, "sessionId": "session-1", "result": {"result": {"type": "string", "value": "sibling"}}}""");
 
         var text = await locator.TextContentAsync();
         Assert.AreEqual("sibling", text);
 
-        var descendantCall = _socket.GetSentJson("Runtime.callFunctionOn", occurrence: 1);
-        StringAssert.Contains(descendantCall, "querySelectorAll", StringComparison.Ordinal);
-        StringAssert.Contains(descendantCall, "\"objectId\":\"parent-1\"", StringComparison.Ordinal);
+        StringAssert.Contains(StepsFunction(), "[[\"parent\",1],[\"query\",\".sibling\",true]]", StringComparison.Ordinal);
+        StringAssert.Contains(StepsFunction(), "querySelectorAll", StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -209,42 +239,34 @@ public class LocatorParentNavigationTests
         var page = await CreatePageAsync();
         var locator = page.Locator("html").Locator("..");
 
-        // Base resolve returns html element
         _socket.QueueResponse("""{"id": 9, "sessionId": "session-1", "result": {"result": {"type": "object", "objectId": "arr-html"}}}""");
-        _socket.QueueResponse("""{"id": 10, "sessionId": "session-1", "result": {"result": [{"name": "0", "value": {"type": "object", "objectId": "html-1"}}, {"name": "length", "value": {"type": "number", "value": 1}}]}}""");
+        QueueElements(10, "html-1");
 
-        // Parent walk: parentElement of <html> is null → CDP returns result with no objectId
-        _socket.QueueResponse("""{"id": 11, "sessionId": "session-1", "result": {"result": {"type": "object", "subtype": "null", "value": null}}}""");
+        // The parentElement of <html> is null, so the walk leaves nothing and the page reports the
+        // step that came up empty (0) and how many elements went into it (1).
+        QueueStepsCall(11, "arr-none");
+        _socket.QueueResponse("""{"id": 12, "sessionId": "session-1", "result": {"result": [{"name": "0", "value": {"type": "number", "value": 0}}, {"name": "1", "value": {"type": "number", "value": 1}}, {"name": "length", "value": {"type": "number", "value": 2}}]}}""");
 
-        await Assert.ThrowsExceptionAsync<ElementNotFoundException>(() => locator.TextContentAsync());
+        var ex = await Assert.ThrowsExceptionAsync<ElementNotFoundException>(() => locator.TextContentAsync());
+        StringAssert.Contains(ex.Message, "'html' matched 1 element(s)", StringComparison.Ordinal);
+        StringAssert.Contains(ex.Message, ".Locator(\"..\") left none", StringComparison.Ordinal);
+        Assert.AreEqual("html", ex.Selector);
     }
 
     [TestMethod]
-    public void DotDotAfterChildSelector_ThrowsClearError()
+    public async Task DotDotAfterChildSelector_WalksUpFromTheChildren()
     {
-        // Arrange a Locator with a child selector already applied.
-        var page = new System.Threading.Tasks.Task<IPage>(() => throw new InvalidOperationException()); // not used here
-        // We can build the chain without actually resolving:
-        var fakeSetup = SetupNoNetwork();
-        var scoped = fakeSetup.Locator("#x").Locator("..").Locator(".child");
+        var page = await CreatePageAsync();
+        var locator = page.Locator("#x").Locator("..").Locator(".child").Locator("..");
 
-        // Now chaining ".." onto an already-child-scoped locator should throw.
-        var ex = Assert.ThrowsException<InvalidOperationException>(() => scoped.Locator(".."));
-        StringAssert.Contains(ex.Message, "Cannot navigate with '..'", StringComparison.Ordinal);
-    }
+        _socket.QueueResponse("""{"id": 9, "sessionId": "session-1", "result": {"result": {"type": "object", "objectId": "arr-x"}}}""");
+        QueueElements(10, "x-1");
+        QueueStepsCall(11, "arr-parents");
+        QueueElements(12, "parent-1");
+        _socket.QueueResponse("""{"id": 13, "sessionId": "session-1", "result": {"result": {"type": "string", "value": "parent"}}}""");
 
-    // Build a Page without any network interaction — only used for chain construction tests
-    // that don't actually resolve. The resolution would fail, but chain construction is sync.
-    private IPage SetupNoNetwork()
-    {
-        _socket.QueueResponse("""{"id": 2, "result": {"browserContextId": "ctx-1"}}""");
-        _socket.QueueResponse("""{"id": 3, "result": {"targetId": "target-1"}}""");
-        _socket.QueueResponse("""{"id": 4, "result": {"sessionId": "session-1"}}""");
-        _socket.QueueResponse("""{"id": 5, "sessionId": "session-1", "result": {}}""");
-        _socket.QueueResponse("""{"id": 6, "sessionId": "session-1", "result": {}}""");
-        _socket.QueueResponse("""{"id": 7, "sessionId": "session-1", "result": {}}""");
-        _socket.QueueResponse("""{"id": 8, "sessionId": "session-1", "result": {}}""");
-        _socket.QueueResponse("""{"id": 9, "sessionId": "session-1", "result": {}}""");
-        return _browser.NewPageAsync().GetAwaiter().GetResult();
+        Assert.AreEqual("parent", await locator.TextContentAsync());
+        StringAssert.Contains(StepsFunction(),
+            "[[\"parent\",1],[\"query\",\".child\",true],[\"parent\",1]]", StringComparison.Ordinal);
     }
 }

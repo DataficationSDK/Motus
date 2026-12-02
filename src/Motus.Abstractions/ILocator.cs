@@ -255,6 +255,11 @@ public interface ILocator
     /// <summary>
     /// Returns the number of elements matching the locator.
     /// </summary>
+    /// <remarks>
+    /// The count covers the same elements an action could reach, with every index and filter in
+    /// the chain applied, so a locator ending in <see cref="Nth(int)"/>, <see cref="First"/> or
+    /// <see cref="Last"/> counts 1, or 0 when the index is out of range. It does not wait.
+    /// </remarks>
     /// <returns>The count of matching elements.</returns>
     Task<int> CountAsync();
 
@@ -326,41 +331,91 @@ public interface ILocator
     // --- Filtering and chaining ---
 
     /// <summary>
-    /// Returns a locator for the first matching element.
+    /// Returns a locator for the first of the elements this locator matches.
     /// </summary>
+    /// <remarks>
+    /// The index applies where it is written in the chain: <c>Locator(".row").First.Locator("td")</c>
+    /// is every cell of the first row, while <c>Locator(".row").Locator("td").First</c> is the first
+    /// cell of any row. See <see cref="Nth(int)"/>.
+    /// </remarks>
     ILocator First { get; }
 
     /// <summary>
-    /// Returns a locator for the last matching element.
+    /// Returns a locator for the last of the elements this locator matches.
     /// </summary>
+    /// <remarks>
+    /// The index applies where it is written in the chain, as described for <see cref="Nth(int)"/>.
+    /// </remarks>
     ILocator Last { get; }
 
     /// <summary>
-    /// Returns a locator for the nth matching element (zero-based).
+    /// Returns a locator for the element at a zero-based index among the elements this locator
+    /// matches.
     /// </summary>
-    /// <param name="index">The zero-based index.</param>
+    /// <remarks>
+    /// <para>
+    /// The index counts the matches of the chain as written up to this call, and later calls work
+    /// from the element it picks. <c>Locator(".cell").Nth(1).Locator("button")</c> is the button
+    /// in the second cell; <c>Locator(".cell").Locator("button").Nth(1)</c> is the second of every
+    /// button in any cell. Another index after this one picks from what this one left, so
+    /// <c>Nth(1).First</c> is the same element as <c>Nth(1)</c>.
+    /// </para>
+    /// <para>
+    /// -1 picks the last match. Any other index outside the matches matches nothing: actions wait
+    /// for an element to appear and <see cref="CountAsync"/> returns 0. Elements found through a
+    /// chained <see cref="Locator(string, LocatorOptions?)"/> are counted in the order described
+    /// there.
+    /// </para>
+    /// </remarks>
+    /// <param name="index">The zero-based index, or -1 for the last match.</param>
     /// <returns>A locator for the nth element.</returns>
     ILocator Nth(int index);
 
     /// <summary>
-    /// Filters the locator to match only elements satisfying the specified options.
+    /// Narrows the elements this locator matches to those satisfying the specified options.
     /// </summary>
+    /// <remarks>
+    /// The filter applies where it is written in the chain, to the matches of the chain up to this
+    /// call, and a filter added to an already filtered locator applies on top of the earlier one.
+    /// <see cref="LocatorOptions.HasText"/> keeps the elements whose text content contains the text.
+    /// <see cref="LocatorOptions.Timeout"/> sets the default timeout for the locator returned.
+    /// <see cref="LocatorOptions.PierceShadow"/> applies to the selector and the chained queries
+    /// written so far and to any chained after this call.
+    /// </remarks>
     /// <param name="options">Filter options.</param>
     /// <returns>A filtered locator.</returns>
     ILocator Filter(LocatorOptions? options = null);
 
     /// <summary>
-    /// Creates a child locator scoped to the current locator, matching Playwright's semantics for
-    /// chained locators. Resolution first materializes the parent's element(s) from the DOM, then
-    /// runs <c>querySelectorAll</c> for the child selector under each parent and flattens the
-    /// results (deduped by identity, in parent-list order). Parents found via non-CSS strategies
-    /// such as <c>xpath=</c>, <c>role=</c>, <c>text=</c>, or <c>data-testid=</c> participate
-    /// normally because the parent handle is already resolved before the descendant query runs.
-    /// Pass <c>".."</c> (or <c>"../.."</c>, <c>"../../.."</c>) as the selector to walk to an ancestor
-    /// via each base match's <c>parentElement</c> before any later descendant chain.
+    /// Creates a locator for elements found under each element this locator matches, matching
+    /// Playwright's semantics for chained locators.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The selector is a CSS selector, queried with <c>querySelectorAll</c> under each element the
+    /// chain so far matches. The results are flattened in that order (each element's descendants
+    /// in document order, element by element) with an element that is found more than once kept
+    /// at its first position, and that is the order <see cref="Nth(int)"/>, <see cref="First"/>
+    /// and <see cref="Last"/> count in. Parents found via non-CSS strategies such as <c>xpath=</c>,
+    /// <c>role=</c>, <c>text=</c>, or <c>data-testid=</c> participate normally because the parent
+    /// elements are resolved before the descendant query runs.
+    /// </para>
+    /// <para>
+    /// Pass <c>".."</c> (or <c>"../.."</c>, <c>"../../.."</c>) to walk up to an ancestor of each
+    /// match through <c>parentElement</c>, optionally followed by a CSS selector to query under
+    /// it, as in <c>"../button"</c>. The walk can come anywhere in a chain, including after a
+    /// descendant selector, and an ancestor reached from several matches counts once.
+    /// </para>
+    /// <para>
+    /// The options apply to this call only. <see cref="LocatorOptions.HasText"/> filters the
+    /// elements this call finds, not the elements the chain matched before it, and
+    /// <see cref="LocatorOptions.PierceShadow"/> decides whether this query walks into shadow
+    /// roots; when it is unset the query inherits the setting from the chain before it.
+    /// <see cref="LocatorOptions.Timeout"/> sets the default timeout for the locator returned.
+    /// </para>
+    /// </remarks>
     /// <param name="selector">The CSS selector for descendant elements, or a <c>".."</c>/<c>"../.."</c> chain to navigate to ancestors.</param>
-    /// <param name="options">Locator options. When supplied, fields override the parent's values.</param>
+    /// <param name="options">Options for this step of the chain.</param>
     /// <returns>A child locator.</returns>
     ILocator Locator(string selector, LocatorOptions? options = null);
 
