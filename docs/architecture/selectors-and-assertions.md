@@ -26,7 +26,7 @@ These strategies are registered at startup. The prefix is the string that appear
 | Backend node ID | `_node` | 100 | CDP `DOM.resolveNode` for a node ID read from an accessibility snapshot |
 | TestId | `data-testid` (configurable) | 40 | CSS attribute selector via recursive shadow DOM traversal |
 | Role | `role` | 30 | CDP `Accessibility.queryAXTree` with optional name filter |
-| Text | `text` | 20 | JavaScript `textContent` match with optional shadow-piercing tree walk |
+| Text | `text` | 20 | JavaScript matching of the innermost element holding the text, shared with `GetByText`; see below |
 | CSS | `css` | 10 | `querySelectorAll` with optional recursive shadow DOM traversal |
 | XPath | `xpath` | 10 | `document.evaluate` with `ORDERED_NODE_SNAPSHOT_TYPE`; no shadow piercing |
 | GetBy text, label, attribute | `_text`, `_label`, `_attr` | 0 | JavaScript text, label and attribute matching behind the `GetBy*` factories; see below |
@@ -99,14 +99,22 @@ The query matches the browser's own spelling of a role. Chromium spells the ARIA
 
 ### Text Strategy
 
-`TextSelectorStrategy` evaluates a JavaScript expression that scans element `textContent`. Two match modes are supported:
+`TextSelectorStrategy` matches exactly like `GetByText`, through the same page-side matcher, so the two cannot drift apart. The selector has two forms:
 
-- **Contains** (default): `selector.textContent.includes("value")`
-- **Exact**: wrap the value in double quotes in the selector string: `text="exact value"` -- the strategy detects the surrounding quotes and uses strict equality (`textContent.trim() === "value"`)
+- **Loose** (default): `text=Save` matches like `GetByText("Save")`, a case-insensitive substring of the element's text.
+- **Exact**: `text="Save"`, with the text in double quotes, matches like `GetByText("Save", exact: true)`, the whole text compared case-sensitively. Everything between the outer quotes is taken literally, so `text=""Hi""` matches an element whose text is `"Hi"`, quotes included.
 
-When `pierceShadow` is true, the JS function `walkShadow` calls `querySelectorAll('*')` on the root and recurses into any discovered `shadowRoot`. When `pierceShadow` is false, a `TreeWalker` limited to `NodeFilter.SHOW_ELEMENT` traverses the main document only.
+Both forms collapse runs of whitespace and trim the ends of both texts before comparing. An element's text leaves out the content of `script`, `style`, `noscript` and `template` elements, nothing in the document head ever matches, and an `input` of type `button`, `submit` or `reset` is matched by its value.
 
-`GenerateSelector` reads `textContent`, trims whitespace, and returns `text=trimmedValue`. It returns `null` if the content is empty or exceeds 100 characters.
+Only the innermost element holding the text matches: an element whose text matches, none of whose children's text does. The text of an element includes the text of everything inside it, so without this rule every ancestor of the element, up to `<html>`, would match as well and come first in document order, and an action would land on the outermost of them. With it, `text=Save` on `<div><button>Save</button></div>` finds the button alone, and `text=Hello World` on `<p>Hello <b>World</b></p>` finds the `p`, the one element holding all of it.
+
+Text that is empty or only whitespace matches nothing, since every element would otherwise hold it.
+
+When `pierceShadow` is true, the matcher walks every element in the document and in each open shadow root, after the root's host, and a host's text includes its shadow root's text. When `pierceShadow` is false, shadow roots are neither walked nor counted as text.
+
+`GenerateSelector` produces a selector only for an element that a text selector would find on its own. It reads the element's text (or a value button's value) the way the matcher does, and returns `null` when that is empty or longer than 100 characters, or when the element is not the innermost one holding it: for `<div><span>Save</span></div>`, the `div` gets no text selector because `text=Save` finds the `span`. It returns the loose form when that finds this element and no other, and otherwise the exact form when that does, so `Save` beside `Save all` or `SAVE` generates `text="Save"`. Text that starts and ends with a double quote always takes the exact form, since the loose form would read as quoted. When neither form is unique, it returns `null`.
+
+The recorder and the page object emitter write a generated text selector as `Locator("text=...")`, which resolves exactly as the matching `GetByText` call does. Repair suggestions from `motus check-selectors` turn it into that call: `GetByText("Save")` for the loose form and `GetByText("Save", exact: true)` for the exact one.
 
 ### CSS Strategy
 
@@ -122,7 +130,7 @@ When `pierceShadow` is true, the JS function `walkShadow` calls `querySelectorAl
 
 ### Selector Inference for Recording and Codegen
 
-The recorder ranks all registered strategies by `Priority` descending using `GetAllByPriority()`. For each element, it calls `GenerateSelector` on each strategy in priority order, skipping any that return `null`. The first candidate is then verified for uniqueness by calling `ResolveAsync` and checking that exactly one element is returned. If the candidate is not unique, the next strategy in priority order is tried. CSS is the final fallback.
+The recorder ranks all registered strategies by `Priority` descending using `GetAllByPriority()`. For each element, it calls `GenerateSelector` on each strategy in priority order, skipping any that return `null`. The first candidate is then verified for uniqueness by calling `ResolveAsync` and checking that exactly one element is returned. If the candidate is not unique, the next strategy in priority order is tried. CSS is the final fallback. A unique match is only the right match when the strategy generated the selector from an element the selector finds, which is why the text strategy declines an element whose text sits in a child.
 
 The `ISelectorStrategy` interface contract for `GenerateSelector` is:
 

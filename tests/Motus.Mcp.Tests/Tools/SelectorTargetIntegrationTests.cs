@@ -90,6 +90,34 @@ public class SelectorTargetIntegrationTests
     }
 
     /// <summary>
+    /// A <c>text=</c> target is the element holding the text, not the page or a wrapper whose text
+    /// includes it. Each click lands on a button whose handler names it in the title, while a click
+    /// anywhere else sets the title to "page".
+    /// </summary>
+    [TestMethod]
+    public async Task Click_ByTextSelector_ReachesTheElementHoldingTheText()
+    {
+        var ct = CancellationToken.None;
+        var page = await _pages!.GetOrCreateActivePageAsync();
+        await page.SetContentAsync("""
+            <body onclick="document.title='page'">
+            <h1>Settings</h1>
+            <p style="height:300px">Some text.</p>
+            <button onclick="event.stopPropagation(); document.title='button'">Turn on debugging</button>
+            <div style="padding:40px 400px 40px 0"><button onclick="event.stopPropagation(); document.title='save'">Save</button></div>
+            </body>
+            """);
+
+        var loose = await CoreTools.ClickAsync("text=Turn on debugging", _pages!, ct, @double: null);
+        Assert.IsFalse(loose.IsError ?? false, TextOf(loose));
+        Assert.IsTrue(await EventuallyAsync("document.title === 'button'"), await page.TitleAsync());
+
+        var exact = await CoreTools.ClickAsync("text=\"Save\"", _pages!, ct, @double: null);
+        Assert.IsFalse(exact.IsError ?? false, TextOf(exact));
+        Assert.IsTrue(await EventuallyAsync("document.title === 'save'"), await page.TitleAsync());
+    }
+
+    /// <summary>
     /// Polls an expression until it is true or a couple of seconds pass. The page reacts to a click
     /// on its own schedule, so a single read straight after one is a race.
     /// </summary>

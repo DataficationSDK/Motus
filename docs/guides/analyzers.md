@@ -202,6 +202,8 @@ page.GetByText("Sign in");
 page.Locator("#username");
 ```
 
+`text=Sign in` resolves exactly as `GetByText("Sign in")` does, and the quoted `text="Sign in"` as `GetByText("Sign in", exact: true)`, so moving to the method changes nothing about what is matched.
+
 ---
 
 ### MOT007 - Navigation not followed by a wait

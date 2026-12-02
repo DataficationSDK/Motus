@@ -138,8 +138,14 @@ internal static class RepairSuggestionPipeline
                 : $"GetByRole(\"{Escape(role)}\", name: \"{Escape(name)}\")";
         }
 
+        // text=X matches like GetByText(X), and the quoted text="X" like GetByText(X, exact: true).
         if (string.Equals(strategyName, "text", StringComparison.OrdinalIgnoreCase))
-            return $"GetByText(\"{Escape(value)}\")";
+        {
+            var (text, exact) = TextSelectorStrategy.Parse(rawSelector);
+            return exact
+                ? $"GetByText(\"{Escape(text)}\", exact: true)"
+                : $"GetByText(\"{Escape(text)}\")";
+        }
 
         // The default TestIdSelectorStrategy's StrategyName is the attribute name, which is
         // "data-testid" out-of-box but is configurable. Treat the canonical "data-testid"

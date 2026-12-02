@@ -38,6 +38,22 @@ public class RepairSuggestionPipelineTests
     }
 
     [TestMethod]
+    public void Translate_QuotedText_EmitsExactGetByText()
+    {
+        var result = RepairSuggestionPipeline.TranslateToLocatorCall(
+            strategyName: "text", rawSelector: "text=\"Submit\"");
+        Assert.AreEqual("GetByText(\"Submit\", exact: true)", result);
+    }
+
+    [TestMethod]
+    public void Translate_QuotedTextHoldingQuotes_KeepsTheInnerQuotes()
+    {
+        var result = RepairSuggestionPipeline.TranslateToLocatorCall(
+            strategyName: "text", rawSelector: "text=\"\"Quoted\" \\ text\"");
+        Assert.AreEqual("GetByText(\"\\\"Quoted\\\" \\\\ text\", exact: true)", result);
+    }
+
+    [TestMethod]
     public void Translate_Css_EmitsLocatorWithPrefix()
     {
         var result = RepairSuggestionPipeline.TranslateToLocatorCall(
