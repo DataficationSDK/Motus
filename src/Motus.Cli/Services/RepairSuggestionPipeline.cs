@@ -57,7 +57,7 @@ internal static class RepairSuggestionPipeline
 
         if (suggestions.Count == 0)
         {
-            // Attribute-derived fallback: preserves pre-3D behavior when no strategy
+            // Attribute-derived fallback: there is still a suggestion to offer when no strategy
             // generated a uniquely-matching selector (or when the handle could not be
             // resolved at all, e.g. pre-filter returned zero live elements).
             suggestions.Add(new RepairSuggestion(
