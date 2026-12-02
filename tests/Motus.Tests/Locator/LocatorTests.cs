@@ -274,8 +274,8 @@ public class LocatorTests
             .Select(i => _socket.GetSentJson(i))
             .ToList();
 
-        Assert.IsTrue(allSent.Any(s => s.Contains("walkShadow") && s.Contains("Click me")),
-            "Default pierceShadow=true should use shadow-piercing walkShadow JS");
+        Assert.IsTrue(allSent.Any(s => s.Contains("holdsText") && s.Contains("Click me")),
+            "text= should dispatch to the text strategy's innermost-element query");
     }
 
     [TestMethod]

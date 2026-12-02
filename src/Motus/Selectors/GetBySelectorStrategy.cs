@@ -29,7 +29,8 @@ internal enum GetByKind
 /// whole string. Whitespace is collapsed and trimmed on both sides before either comparison, so
 /// markup indentation never decides a match. The attribute kind puts the attribute name in front:
 /// <c>_attr=placeholder="Search"i</c>. Quoting the text as JSON means any quote, bracket or
-/// backslash in it survives into the query unchanged.
+/// backslash in it survives into the query unchanged. The matching itself is
+/// <see cref="TextMatchScript"/>, which the <c>text=</c> selector runs too.
 /// </para>
 /// <para>
 /// The prefixes start with an underscore, like <c>_node</c>, to mark them as reserved for the
@@ -71,56 +72,10 @@ internal sealed class GetBySelectorStrategy : ISelectorStrategy
 
         var js = $$"""
             (()=>{
+                var t={{TextMatchScript.Library}}({{(pierceShadow ? "true" : "false")}});
                 var kind="{{_kind.ToString().ToLowerInvariant()}}";
                 var attr="{{JsonEncodedText.Encode(attribute ?? "")}}";
-                var exact={{(exact ? "true" : "false")}};
-                var pierce={{(pierceShadow ? "true" : "false")}};
-                function norm(s){return String(s).replace(/\s+/g,' ').trim();}
-                var want=norm("{{JsonEncodedText.Encode(text)}}");
-                var wantLower=want.toLowerCase();
-                function matches(s){
-                    if(s==null) return false;
-                    s=norm(s);
-                    return exact ? s===want : s.toLowerCase().indexOf(wantLower)!==-1;
-                }
-                var SKIP={SCRIPT:1,STYLE:1,NOSCRIPT:1,TEMPLATE:1};
-                var cache=new Map();
-                function textOf(node){
-                    if(cache.has(node)) return cache.get(node);
-                    var s='';
-                    for(var c=node.firstChild;c;c=c.nextSibling){
-                        if(c.nodeType===3) s+=c.nodeValue;
-                        else if(c.nodeType===1 && !SKIP[c.nodeName]) s+=textOf(c);
-                    }
-                    if(pierce && node.shadowRoot) s+=textOf(node.shadowRoot);
-                    cache.set(node,s);
-                    return s;
-                }
-                var all=[];
-                function collect(root){
-                    var els=root.querySelectorAll('*');
-                    for(var i=0;i<els.length;i++){
-                        all.push(els[i]);
-                        if(pierce && els[i].shadowRoot) collect(els[i].shadowRoot);
-                    }
-                }
-                collect(document);
-                function isValueButton(el){
-                    if(el.nodeName!=='INPUT') return false;
-                    var t=(el.getAttribute('type')||'').toLowerCase();
-                    return t==='button'||t==='submit'||t==='reset';
-                }
-                function textMatches(el){
-                    if(SKIP[el.nodeName] || (document.head && document.head.contains(el))) return false;
-                    if(isValueButton(el)) return matches(el.value);
-                    if(!matches(textOf(el))) return false;
-                    var kids=Array.from(el.children);
-                    if(pierce && el.shadowRoot) kids=kids.concat(Array.from(el.shadowRoot.children));
-                    for(var i=0;i<kids.length;i++){
-                        if(!SKIP[kids[i].nodeName] && matches(textOf(kids[i]))) return false;
-                    }
-                    return true;
-                }
+                var matches=t.matcher("{{JsonEncodedText.Encode(text)}}",{{(exact ? "true" : "false")}});
                 function labelsOf(el){
                     var ids=(el.getAttribute('aria-labelledby')||'').split(/\s+/).filter(Boolean);
                     if(ids.length){
@@ -128,18 +83,18 @@ internal sealed class GetBySelectorStrategy : ISelectorStrategy
                         var parts=[];
                         for(var i=0;i<ids.length;i++){
                             var ref=root.getElementById ? root.getElementById(ids[i]) : document.getElementById(ids[i]);
-                            if(ref) parts.push(textOf(ref));
+                            if(ref) parts.push(t.textOf(ref));
                         }
                         if(parts.length) return parts.length>1 ? parts.concat([parts.join(' ')]) : parts;
                     }
                     var aria=el.getAttribute('aria-label');
                     if(aria && aria.trim()) return [aria];
                     if(el.labels && !(el.nodeName==='INPUT' && el.type==='hidden'))
-                        return Array.from(el.labels).map(textOf);
+                        return Array.from(el.labels).map(t.textOf);
                     return [];
                 }
-                return all.filter(function(el){
-                    if(kind==='text') return textMatches(el);
+                return t.all().filter(function(el){
+                    if(kind==='text') return t.holdsText(el,matches);
                     if(kind==='label') return labelsOf(el).some(matches);
                     return el.hasAttribute(attr) && matches(el.getAttribute(attr));
                 });

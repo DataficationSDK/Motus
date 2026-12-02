@@ -135,7 +135,9 @@ public class FirefoxLocatorIntegrationTests
         Assert.AreEqual("logo", await page.GetByAltText("Company logo").GetAttributeAsync("id"));
         Assert.AreEqual("logo", await page.GetByTitle("Logo").GetAttributeAsync("id"));
         Assert.AreEqual("greeting", await page.Locator("xpath=//p").GetAttributeAsync("id"));
-        Assert.AreEqual("greeting", await page.Locator("text=Hello there").Last.GetAttributeAsync("id"));
+        Assert.AreEqual(1, await page.Locator("text=hello there").CountAsync());
+        Assert.AreEqual("greeting", await page.Locator("text=hello there").GetAttributeAsync("id"));
+        Assert.AreEqual("greeting", await page.Locator("text=\"Hello there\"").GetAttributeAsync("id"));
         Assert.AreEqual(1, await page.Locator("css=#tagged").CountAsync());
     }
 

@@ -29,6 +29,20 @@ public class CodeEmitterTests
     }
 
     [TestMethod]
+    public void ClickAction_WithTextSelector_EmitsItAsALocator()
+    {
+        var actions = new[]
+        {
+            Resolved(new ClickAction(Ts, Url, null, 100, 200, "left", 1, 0), "text=Save all"),
+            Resolved(new ClickAction(Ts, Url, null, 100, 200, "left", 1, 0), "text=\"Save\""),
+        };
+
+        var code = _emitter.Emit(actions);
+        Assert.IsTrue(code.Contains("""await page.Locator("text=Save all").ClickAsync();"""), code);
+        Assert.IsTrue(code.Contains("""await page.Locator("text=\"Save\"").ClickAsync();"""), code);
+    }
+
+    [TestMethod]
     public void FillAction_EmitsLocatorFill()
     {
         var actions = new[]

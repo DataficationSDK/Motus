@@ -257,8 +257,8 @@ Most CSS and text selectors work identically in both frameworks. The differences
 |---|---|---|
 | CSS | `"button.primary"` | `"button.primary"` |
 | XPath | `"xpath=//button"` | `"xpath=//button"` |
-| Text (exact) | `"text=Submit"` | `"text=Submit"` |
-| Text (contains) | `"text=ubmi"` | `"text=ubmi"` |
+| Text (contains, case-insensitive) | `"text=submit"` | `"text=submit"` |
+| Text (exact) | `"text=\"Submit\""` | `"text=\"Submit\""` |
 | Role | `page.GetByRole("button", new() { Name = "Submit" })` | `page.GetByRole("button", "Submit")` |
 | Test ID (`data-testid`) | `page.GetByTestId("submit-btn")` | `page.GetByTestId("submit-btn")` |
 | Label | `page.GetByLabel("Email")` | `page.GetByLabel("Email")` |
@@ -266,6 +266,8 @@ Most CSS and text selectors work identically in both frameworks. The differences
 | Alt text | `page.GetByAltText("Company logo")` | `page.GetByAltText("Company logo")` |
 | Title | `page.GetByTitle("Close dialog")` | `page.GetByTitle("Close dialog")` |
 | Custom engine | `selectors.RegisterAsync("tag", ...)` (JS-only) | `pluginContext.Register(new MyStrategy())` (.NET) |
+
+Both text forms match the innermost element holding the text, as in Playwright, and resolve exactly as `GetByText(text)` and `GetByText(text, exact: true)` do. Motus reads only the double-quoted exact form and takes everything between the quotes literally, with no escapes. Playwright's single-quoted and `/regex/` forms of `text=` have no Motus equivalent.
 
 ---
 
