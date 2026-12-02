@@ -194,6 +194,13 @@ Page.GetByRole("listitem")
     .ClickAsync();
 ```
 
+A filter or an index applies where it is written in the chain, to the elements matched up to that point:
+
+```csharp
+Page.Locator(".row").Nth(1).Locator("td")   // every cell of the second row
+Page.Locator(".row").Locator("td").Nth(1)   // the second cell, counting across every row
+```
+
 ### Actions
 
 Common interactions on locators:

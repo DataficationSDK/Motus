@@ -163,6 +163,40 @@ public class FirefoxLocatorIntegrationTests
     }
 
     /// <summary>
+    /// An index or a filter in a chain applies where it was written, and the count, the texts and
+    /// an action all reach the same elements. The steps after the base selector run in one call
+    /// that hands every match to the page as an argument.
+    /// </summary>
+    [TestMethod]
+    public async Task ChainedIndexesAndFilters_ApplyWhereTheyWereWritten()
+    {
+        var page = await ContentAsync(
+            "<div class=cell><button onclick=\"document.title='run 0'\">Run</button><span>a0</span><span>a1</span></div>"
+            + "<div class=cell><button onclick=\"document.title='run 1'\">Run</button><span>b0</span><span>b1</span></div>"
+            + "<div class=cell><button onclick=\"document.title='run 2'\">Run</button><span>c0</span><span>c1</span></div>"
+            + "<div class=n><div class=n><i>x</i></div><i>y</i></div>");
+
+        await page.Locator(".cell").Nth(1).Locator("button").ClickAsync(timeout: 10_000);
+        Assert.AreEqual("run 1", await page.TitleAsync());
+        await page.Locator(".cell", new LocatorOptions { HasText = "c0" }).Locator("button").ClickAsync(timeout: 10_000);
+        Assert.AreEqual("run 2", await page.TitleAsync());
+
+        Assert.AreEqual("b1", await page.Locator(".cell").Locator("span").Nth(3).TextContentAsync());
+        Assert.AreEqual("c0", await page.Locator(".cell").Last.Locator("span").First.TextContentAsync());
+
+        var spans = page.Locator(".cell").Locator("span").Filter(new LocatorOptions { HasText = "1" });
+        Assert.AreEqual(3, await spans.CountAsync());
+        CollectionAssert.AreEqual(new[] { "a1", "b1", "c1" }, (await spans.AllTextContentsAsync()).ToArray());
+
+        Assert.AreEqual(1, await page.Locator(".cell").Nth(1).CountAsync());
+        Assert.AreEqual(0, await page.Locator(".cell").Locator("span").Nth(6).CountAsync());
+        Assert.AreEqual(3, await page.Locator(".cell").Locator("span").Locator("..").CountAsync());
+
+        // An element under two matched parents is counted once.
+        CollectionAssert.AreEqual(new[] { "x", "y" }, (await page.Locator(".n").Locator("i").AllTextContentsAsync()).ToArray());
+    }
+
+    /// <summary>
     /// The rest of the actions and queries, each through the same element reference.
     /// </summary>
     /// <remarks>

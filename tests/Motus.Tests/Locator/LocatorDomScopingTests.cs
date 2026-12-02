@@ -142,7 +142,7 @@ public class LocatorDomScopingTests
         var page = await CreatePageAsync();
         var locator = page.Locator("div.row").First.Locator(".cell");
 
-        // Base resolves to TWO rows — .First should pick row-A only, so descendant query runs once.
+        // Base resolves to TWO rows; .First should pick row-A only, so the descendant query runs once.
         _socket.SetHandler(envelope =>
         {
             var id = envelope.GetProperty("id").GetInt32();
@@ -170,16 +170,16 @@ public class LocatorDomScopingTests
             "First() should restrict descendant query to the first base match only.");
     }
 
-    // --- Multi-parent flatten and dedupe ---
+    // --- Multi-parent resolution ---
 
     [TestMethod]
-    public async Task ScopedChain_MultipleBaseMatches_FlattensDescendantsDeduped()
+    public async Task ScopedChain_MultipleBaseMatches_QueriesUnderAllParentsInOneCall()
     {
         var page = await CreatePageAsync();
         var locator = page.Locator("div.row").Locator(".cell");
 
-        // Row A's descendants: [cell-1, cell-shared]; row B's: [cell-shared, cell-2].
-        // After dedupe we expect 3 distinct handles total.
+        // Every parent goes to the page in one call, which de-duplicates by node identity there and
+        // returns one array. Two parents cost the same two round trips as one.
         _socket.SetHandler(envelope =>
         {
             var id = envelope.GetProperty("id").GetInt32();
@@ -187,25 +187,216 @@ public class LocatorDomScopingTests
             return method switch
             {
                 "Runtime.evaluate" => EvalReturnsArray(id, "arr-rows"),
-                "Runtime.getProperties" when envelope.GetProperty("params").GetProperty("objectId").GetString() == "arr-rows"
+                "Runtime.getProperties" when ObjectIdOf(envelope) == "arr-rows"
                     => GetPropertiesReturnsElements(id, "row-A", "row-B"),
-                "Runtime.getProperties" when envelope.GetProperty("params").GetProperty("objectId").GetString() == "arr-cells-A"
-                    => GetPropertiesReturnsElements(id, "cell-1", "cell-shared"),
-                "Runtime.getProperties" when envelope.GetProperty("params").GetProperty("objectId").GetString() == "arr-cells-B"
-                    => GetPropertiesReturnsElements(id, "cell-shared", "cell-2"),
-                "Runtime.callFunctionOn" when envelope.GetProperty("params").GetProperty("objectId").GetString() == "row-A"
-                    => CallFunctionOnReturnsArray(id, "arr-cells-A"),
-                "Runtime.callFunctionOn" when envelope.GetProperty("params").GetProperty("objectId").GetString() == "row-B"
-                    => CallFunctionOnReturnsArray(id, "arr-cells-B"),
+                "Runtime.getProperties" when ObjectIdOf(envelope) == "arr-cells"
+                    => GetPropertiesReturnsElements(id, "cell-1", "cell-shared", "cell-2"),
+                "Runtime.callFunctionOn" when ObjectIdOf(envelope) == "row-A"
+                    => CallFunctionOnReturnsArray(id, "arr-cells"),
                 _ => throw new InvalidOperationException($"Unexpected CDP call: method={method}"),
             };
         });
 
         var handles = await locator.ElementHandlesAsync();
 
-        Assert.AreEqual(3, handles.Count);
-        var ids = handles.Select(h => ((ElementHandle)h).ObjectId).ToHashSet();
-        CollectionAssert.AreEquivalent(new[] { "cell-1", "cell-shared", "cell-2" }, ids.ToArray());
+        CollectionAssert.AreEqual(new[] { "cell-1", "cell-shared", "cell-2" },
+            handles.Select(h => ((ElementHandle)h).ObjectId).ToArray());
+
+        var calls = Sent("Runtime.callFunctionOn");
+        Assert.AreEqual(1, calls.Count, "Each parent was queried in a call of its own.");
+        CollectionAssert.AreEqual(new[] { "row-A", "row-B" }, ArgumentObjectIds(calls[0]));
+        Assert.AreEqual(4, _socket.SentMessages.Count(m => IsResolutionCall(m)),
+            "A chained query should cost the base query's two round trips plus two.");
+    }
+
+    // --- Where an index or a filter applies ---
+
+    [TestMethod]
+    public async Task IndexAfterChild_IsAppliedToTheDescendantsInThePage()
+    {
+        var page = await CreatePageAsync();
+        var locator = page.Locator("div.row").Locator(".cell").Nth(1);
+
+        SetupChainReturning(["row-A", "row-B"], ["cell-2"], "second cell");
+
+        Assert.AreEqual("second cell", await locator.TextContentAsync());
+
+        var program = FunctionDeclaration(Sent("Runtime.callFunctionOn")[0]);
+        StringAssert.Contains(program, "[[\"query\",\".cell\",true],[\"index\",1]]", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task IndexBeforeChild_IsAppliedToTheParentsWithoutAskingThePage()
+    {
+        var page = await CreatePageAsync();
+        var locator = page.Locator("div.row").Nth(1).Locator(".cell");
+
+        _socket.SetHandler(envelope =>
+        {
+            var id = envelope.GetProperty("id").GetInt32();
+            var method = envelope.GetProperty("method").GetString()!;
+            return method switch
+            {
+                "Runtime.evaluate" => EvalReturnsArray(id, "arr-rows"),
+                "Runtime.getProperties" when ObjectIdOf(envelope) == "arr-rows"
+                    => GetPropertiesReturnsElements(id, "row-A", "row-B"),
+                "Runtime.getProperties" when ObjectIdOf(envelope) == "arr-cells"
+                    => GetPropertiesReturnsElements(id, "cell-B1"),
+                "Runtime.callFunctionOn" when ObjectIdOf(envelope) == "row-B"
+                    => CallFunctionOnReturnsArray(id, "arr-cells"),
+                "Runtime.callFunctionOn" when ObjectIdOf(envelope) == "cell-B1"
+                    => TextContentResult(id, "B1"),
+                _ => throw new InvalidOperationException($"Unexpected CDP call: method={method}, params={envelope.GetProperty("params")}"),
+            };
+        });
+
+        Assert.AreEqual("B1", await locator.TextContentAsync());
+
+        var stepsCall = Sent("Runtime.callFunctionOn")[0];
+        CollectionAssert.AreEqual(new[] { "row-B" }, ArgumentObjectIds(stepsCall));
+        StringAssert.Contains(FunctionDeclaration(stepsCall), "[[\"query\",\".cell\",true]]", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task FilterOnTheParent_StaysBeforeTheChildQuery()
+    {
+        var page = await CreatePageAsync();
+        var locator = page.Locator("div.row", new LocatorOptions { HasText = "b0" }).Locator("button")
+            .Filter(new LocatorOptions { HasText = "Run" });
+
+        SetupChainReturning(["row-A", "row-B"], ["button-B"], "Run");
+
+        Assert.AreEqual("Run", await locator.TextContentAsync());
+
+        var program = FunctionDeclaration(Sent("Runtime.callFunctionOn")[0]);
+        StringAssert.Contains(program,
+            "[[\"hasText\",\"b0\"],[\"query\",\"button\",true],[\"hasText\",\"Run\"]]", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task HasTextOnAPlainLocator_FiltersInOneCall()
+    {
+        var page = await CreatePageAsync();
+        var locator = page.Locator("li", new LocatorOptions { HasText = "two" });
+
+        SetupChainReturning(["li-1", "li-2", "li-3"], ["li-2"], "two");
+
+        Assert.AreEqual(1, await locator.CountAsync());
+        Assert.AreEqual(1, Sent("Runtime.callFunctionOn").Count,
+            "The text of each match was read in a call of its own.");
+        StringAssert.Contains(FunctionDeclaration(Sent("Runtime.callFunctionOn")[0]), "[[\"hasText\",\"two\"]]", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task IndexOnAPlainLocator_CostsNoExtraCall_AndCountsWhatItPicks()
+    {
+        var page = await CreatePageAsync();
+        var locator = page.Locator("li").Nth(1);
+
+        _socket.SetHandler(envelope =>
+        {
+            var id = envelope.GetProperty("id").GetInt32();
+            var method = envelope.GetProperty("method").GetString()!;
+            return method switch
+            {
+                "Runtime.evaluate" => EvalReturnsArray(id, "arr-li"),
+                "Runtime.getProperties" => GetPropertiesReturnsElements(id, "li-1", "li-2", "li-3"),
+                _ => throw new InvalidOperationException($"Unexpected CDP call: method={method}"),
+            };
+        });
+
+        Assert.AreEqual(1, await locator.CountAsync());
+        var handles = await locator.ElementHandlesAsync();
+        Assert.AreEqual("li-2", ((ElementHandle)handles.Single()).ObjectId);
+        Assert.AreEqual(4, _socket.SentMessages.Count(m => IsResolutionCall(m)),
+            "Each resolve of an indexed single selector should cost exactly the base query's two round trips.");
+        Assert.AreEqual(0, Sent("Runtime.callFunctionOn").Count);
+
+        Assert.AreEqual(0, await page.Locator("li").Nth(3).CountAsync());
+    }
+
+    [TestMethod]
+    public async Task EmptyStepInThePage_IsReportedWithWhatMatchedBeforeIt()
+    {
+        var page = await CreatePageAsync();
+        var locator = page.Locator("div.row").Locator(".cell").Locator(".x");
+
+        // The page reports the step that left nothing (1, the second step it ran) and how many
+        // elements went into it (3), in place of elements.
+        _socket.SetHandler(envelope =>
+        {
+            var id = envelope.GetProperty("id").GetInt32();
+            var method = envelope.GetProperty("method").GetString()!;
+            return method switch
+            {
+                "Runtime.evaluate" => EvalReturnsArray(id, "arr-rows"),
+                "Runtime.getProperties" when ObjectIdOf(envelope) == "arr-rows"
+                    => GetPropertiesReturnsElements(id, "row-A", "row-B"),
+                "Runtime.getProperties" when ObjectIdOf(envelope) == "arr-report"
+                    => @"{""id"": " + id + @", ""sessionId"": ""session-1"", ""result"": {""result"": [" +
+                       @"{""name"": ""0"", ""value"": {""type"": ""number"", ""value"": 1}}, " +
+                       @"{""name"": ""1"", ""value"": {""type"": ""number"", ""value"": 3}}, " +
+                       @"{""name"": ""length"", ""value"": {""type"": ""number"", ""value"": 2}}]}}",
+                "Runtime.callFunctionOn" => CallFunctionOnReturnsArray(id, "arr-report"),
+                _ => throw new InvalidOperationException($"Unexpected CDP call: method={method}"),
+            };
+        });
+
+        Assert.AreEqual(0, await locator.CountAsync());
+        var ex = await Assert.ThrowsExceptionAsync<ElementNotFoundException>(() => locator.TextContentAsync());
+        StringAssert.Contains(ex.Message, "Parent 'Locator(\"div.row\").Locator(\".cell\")' matched 3 element(s)", StringComparison.Ordinal);
+        StringAssert.Contains(ex.Message, "descendant selector '.x'", StringComparison.Ordinal);
+        Assert.AreEqual("div.row", ex.Selector);
+    }
+
+    // Answers a chain whose base matches the given parents and whose steps leave the given
+    // elements; a text read on the first remaining element answers textValue.
+    private void SetupChainReturning(string[] baseObjectIds, string[] resultObjectIds, string textValue)
+    {
+        _socket.SetHandler(envelope =>
+        {
+            var id = envelope.GetProperty("id").GetInt32();
+            var method = envelope.GetProperty("method").GetString()!;
+            return method switch
+            {
+                "Runtime.evaluate" => EvalReturnsArray(id, "arr-base"),
+                "Runtime.getProperties" when ObjectIdOf(envelope) == "arr-base"
+                    => GetPropertiesReturnsElements(id, baseObjectIds),
+                "Runtime.getProperties" when ObjectIdOf(envelope) == "arr-result"
+                    => GetPropertiesReturnsElements(id, resultObjectIds),
+                "Runtime.callFunctionOn" when ObjectIdOf(envelope) == baseObjectIds[0]
+                    => CallFunctionOnReturnsArray(id, "arr-result"),
+                "Runtime.callFunctionOn" when ObjectIdOf(envelope) == resultObjectIds[0]
+                    => TextContentResult(id, textValue),
+                _ => throw new InvalidOperationException($"Unexpected CDP call: method={method}, params={envelope.GetProperty("params")}"),
+            };
+        });
+    }
+
+    private static string? ObjectIdOf(JsonElement envelope) =>
+        envelope.GetProperty("params").TryGetProperty("objectId", out var oid) ? oid.GetString() : null;
+
+    private List<JsonElement> Sent(string method) =>
+        _socket.SentMessages
+            .Select(b => JsonDocument.Parse(b).RootElement.Clone())
+            .Where(e => e.GetProperty("method").GetString() == method)
+            .ToList();
+
+    private static string[] ArgumentObjectIds(JsonElement call) =>
+        call.GetProperty("params").GetProperty("arguments").EnumerateArray()
+            .Select(a => a.GetProperty("objectId").GetString()!)
+            .ToArray();
+
+    private static string FunctionDeclaration(JsonElement call) =>
+        call.GetProperty("params").GetProperty("functionDeclaration").GetString()!;
+
+    // The kinds of call a resolve is made of. The tests that count them read no element before
+    // counting, so every such call is part of a resolve.
+    private static bool IsResolutionCall(byte[] message)
+    {
+        var e = JsonDocument.Parse(message).RootElement;
+        var method = e.GetProperty("method").GetString();
+        return method is "Runtime.evaluate" or "Runtime.getProperties" or "Runtime.callFunctionOn";
     }
 
     // --- Shadow piercing ---
