@@ -503,7 +503,13 @@ internal sealed record RuntimeExceptionDetails(
     int LineNumber,
     int ColumnNumber,
     string? Url = null,
-    RuntimeRemoteObject? Exception = null);
+    RuntimeRemoteObject? Exception = null)
+{
+    // Text alone is usually just "Uncaught". The exception's description carries its type and
+    // message, such as "RangeError: Maximum call stack size exceeded", and a thrown value that is
+    // not an error object has only its value.
+    internal string Describe() => Exception?.Description ?? Exception?.Value?.ToString() ?? Text;
+}
 
 internal sealed record RuntimeCallArgument(
     JsonElement? Value = null,

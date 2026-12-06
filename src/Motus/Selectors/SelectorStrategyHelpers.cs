@@ -39,7 +39,7 @@ internal static class SelectorStrategyHelpers
 
         if (result.ExceptionDetails is not null)
             throw new InvalidOperationException(
-                $"Selector resolution failed: {result.ExceptionDetails.Text}");
+                $"Selector resolution failed: {result.ExceptionDetails.Describe()}");
 
         if (result.Result.ObjectId is null)
             return [];

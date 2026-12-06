@@ -360,7 +360,7 @@ internal sealed partial class Page : IPage
 
         if (result.ExceptionDetails is not null)
             throw new InvalidOperationException(
-                $"Evaluation failed: {result.ExceptionDetails.Text}");
+                $"Evaluation failed: {result.ExceptionDetails.Describe()}");
 
         return DeserializeRemoteObject<T>(result.Result);
     }

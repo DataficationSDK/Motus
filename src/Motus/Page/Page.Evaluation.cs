@@ -39,7 +39,7 @@ internal sealed partial class Page
 
         if (result.ExceptionDetails is not null)
             throw new InvalidOperationException(
-                $"Evaluation failed: {result.ExceptionDetails.Text}");
+                $"Evaluation failed: {result.ExceptionDetails.Describe()}");
 
         if (result.Result.ObjectId is null)
             throw new InvalidOperationException(

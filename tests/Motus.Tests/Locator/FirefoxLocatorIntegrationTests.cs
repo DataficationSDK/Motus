@@ -197,6 +197,55 @@ public class FirefoxLocatorIntegrationTests
     }
 
     /// <summary>
+    /// Matches too many for one call are gathered into an array in the page a batch at a time,
+    /// which makes an array handle the receiver of the calls after the first. The batch size is
+    /// lowered so a few elements cross several batches.
+    /// </summary>
+    [TestMethod]
+    public async Task ChainedLocator_PassesItsMatchesInBatches()
+    {
+        var page = await ContentAsync(
+            "<div onclick=\"document.title = 'clicked ' + event.target.textContent\">"
+            + string.Concat(Enumerable.Range(0, 10).Select(i => $"<i><b>{i}</b></i>"))
+            + "</div>");
+
+        var saved = global::Motus.Locator.MaxArgumentsPerCall;
+        global::Motus.Locator.MaxArgumentsPerCall = 4;
+        try
+        {
+            var chained = page.Locator("i").Locator("b");
+            Assert.AreEqual(10, await chained.CountAsync());
+            CollectionAssert.AreEqual(
+                Enumerable.Range(0, 10).Select(i => i.ToString()).ToArray(),
+                (await chained.AllTextContentsAsync()).ToArray());
+            Assert.AreEqual(1, await page.Locator("i", new LocatorOptions { HasText = "7" }).CountAsync());
+
+            await chained.Nth(6).ClickAsync(timeout: 10_000);
+            Assert.AreEqual("clicked 6", await page.TitleAsync());
+        }
+        finally
+        {
+            global::Motus.Locator.MaxArgumentsPerCall = saved;
+        }
+    }
+
+    /// <summary>
+    /// A script error while a chain resolves carries the page's message and is not retried.
+    /// </summary>
+    [TestMethod]
+    public async Task ChainedLocator_ScriptErrorFailsAtOnce()
+    {
+        var page = await ContentAsync("<i><b>0</b></i>");
+
+        var elapsed = Stopwatch.StartNew();
+        var ex = await Assert.ThrowsExceptionAsync<MotusException>(
+            () => page.Locator("i").Locator("b[").ClickAsync(timeout: 10_000));
+
+        Assert.IsTrue(elapsed.ElapsedMilliseconds < 5_000, $"Failed after {elapsed.ElapsedMilliseconds}ms.");
+        StringAssert.Contains(ex.Message, "b[");
+    }
+
+    /// <summary>
     /// The rest of the actions and queries, each through the same element reference.
     /// </summary>
     /// <remarks>
