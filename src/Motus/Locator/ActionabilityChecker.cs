@@ -30,6 +30,9 @@ internal static class ActionabilityChecker
     /// <paramref name="scrollIntoView"/> replaces the in-page scroll for a caller that knows more
     /// about where the element sits than the element's own document does. It answers whether the
     /// element is in view now, and the pass is retried while it is not.
+    /// <paramref name="ct"/> is the action's token, which ends either when <paramref name="timeout"/>
+    /// runs out or when the page closes. The token alone cannot say how long it was set to run, so
+    /// the timeout comes in beside it for the exception to report.
     /// </remarks>
     internal static async Task<string> WaitForActionabilityAsync(
         Page page,
@@ -37,6 +40,7 @@ internal static class ActionabilityChecker
         Func<CancellationToken, Task<string>> resolveObjectId,
         ActionabilityFlags flags,
         string selector,
+        TimeSpan timeout,
         CancellationToken ct,
         Func<string, CancellationToken, Task<bool>>? scrollIntoView = null,
         string? description = null)
@@ -151,19 +155,27 @@ internal static class ActionabilityChecker
                 }
             }
         }
+        catch (OperationCanceledException) when (page.PageLifetimeToken.IsCancellationRequested)
+        {
+            // The page went away before the timeout did, so the wait did not time out and saying
+            // it had would report a duration it never ran for.
+            var target = description is null || description == selector ? $"selector '{selector}'" : description;
+            throw new MotusTargetClosedException("page", page.TargetId,
+                $"The page was closed while waiting for {target} to be actionable.");
+        }
         catch (OperationCanceledException)
         {
             // The exception's Selector stays the selector the locator started from; the message names
             // the whole chain when there is more to it than that.
             var message = description is null || description == selector
-                ? $"Actionability check '{lastCheckName}' timed out for selector '{selector}'."
-                : $"Actionability check '{lastCheckName}' timed out for {description}.";
+                ? $"Actionability check '{lastCheckName}' timed out after {timeout.TotalMilliseconds}ms for selector '{selector}'."
+                : $"Actionability check '{lastCheckName}' timed out after {timeout.TotalMilliseconds}ms for {description}.";
             if (lastCheckDetail is not null)
                 message += $" {lastCheckDetail}";
 
             throw new ActionTimeoutException(
                 selector, lastCheckName, elementState: lastCheckDetail, pageUrl: page.Url,
-                timeoutDuration: TimeSpan.FromMilliseconds(DefaultTimeoutMs),
+                timeoutDuration: timeout,
                 message: message);
         }
     }

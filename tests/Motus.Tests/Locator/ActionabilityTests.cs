@@ -436,4 +436,45 @@ public class ActionabilityTests
 
         await AssertGivesUpQuicklyAsync(() => locator.ClickAsync());
     }
+
+    // --- the timeout an action reports ---
+
+    [TestMethod]
+    public async Task Timeout_ReportsTheTimeoutGivenToTheCall()
+    {
+        var page = await CreatePageAsync();
+        var locator = page.Locator("#never-exists");
+        QueueNeverResolves();
+
+        var ex = await Assert.ThrowsExceptionAsync<ActionTimeoutException>(() => locator.ClickAsync(timeout: 200));
+
+        Assert.AreEqual(TimeSpan.FromMilliseconds(200), ex.TimeoutDuration);
+        StringAssert.Contains(ex.Message, "timed out after 200ms");
+    }
+
+    [TestMethod]
+    public async Task Timeout_ReportsTheLocatorTimeout()
+    {
+        var page = await CreatePageAsync();
+        var locator = page.Locator("#never-exists", new LocatorOptions { Timeout = 250 });
+        QueueNeverResolves();
+
+        var ex = await Assert.ThrowsExceptionAsync<ActionTimeoutException>(() => locator.FillAsync("x"));
+
+        Assert.AreEqual(TimeSpan.FromMilliseconds(250), ex.TimeoutDuration);
+        StringAssert.Contains(ex.Message, "timed out after 250ms");
+    }
+
+    [TestMethod]
+    public async Task Timeout_ReportsTheTimeoutInTheKeyboardOptions()
+    {
+        var page = await CreatePageAsync();
+        var locator = page.Locator("#never-exists", new LocatorOptions { Timeout = 20_000 });
+        QueueNeverResolves();
+
+        var ex = await Assert.ThrowsExceptionAsync<ActionTimeoutException>(
+            () => locator.PressAsync("Enter", new KeyboardPressOptions(Timeout: 200)));
+
+        Assert.AreEqual(TimeSpan.FromMilliseconds(200), ex.TimeoutDuration);
+    }
 }
