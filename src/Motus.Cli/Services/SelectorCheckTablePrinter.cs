@@ -46,7 +46,7 @@ internal static class SelectorCheckTablePrinter
     private static void WriteRow(TextWriter writer, SelectorCheckResult r, bool useColor)
     {
         var statusLabel = r.Fixed ? "FIXED" : r.Status.ToString().ToUpperInvariant();
-        var selector = Format(r.LocatorMethod, r.Selector);
+        var selector = Format(r.LocatorMethod, r.Selector, r.Arguments);
         var location = $"{Path.GetFileName(r.SourceFile)}:{r.SourceLine}";
 
         var selectorCol = Truncate(selector, SelectorWidth);
@@ -156,10 +156,14 @@ internal static class SelectorCheckTablePrinter
         _                             => Reset,
     };
 
-    private static string Format(string locatorMethod, string selector) =>
-        locatorMethod == "Locator"
-            ? selector
-            : $"{locatorMethod}({selector})";
+    // A call with later arguments shows them, so two calls that share a first argument but
+    // match different elements can be told apart in the table.
+    private static string Format(string locatorMethod, string selector, string? arguments) =>
+        arguments is not null
+            ? $"{locatorMethod}({selector}, {arguments})"
+            : locatorMethod == "Locator"
+                ? selector
+                : $"{locatorMethod}({selector})";
 
     private static string Truncate(string value, int width)
     {

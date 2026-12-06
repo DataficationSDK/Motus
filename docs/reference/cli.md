@@ -276,6 +276,8 @@ motus check-selectors "./Tests/**/*.cs" --manifest Login.selectors.json --fix
 | `--no-backup` | `false` | Skip writing `.bak` files when applying repairs. |
 | `--interactive` | `false` | Review and apply repairs one selector at a time in the visual runner. |
 
+A selector that matches exactly one element is healthy, one that matches none is broken, and one that matches several is ambiguous. Each call is checked with every argument that narrows what it matches, passed by name or by position: the `name` of `GetByRole`, the `exact` of `GetByText`, `GetByLabel`, `GetByPlaceholder`, `GetByTitle` and `GetByAltText`, and the `HasText` and `PierceShadow` options of `Locator`. A call whose later arguments cannot be read from the source, such as a variable, an interpolated string or a `Has` locator, is reported as skipped with a warning, as an interpolated selector is, and does not fail `--ci`.
+
 Repairs need a fingerprint match, which only a manifest carries, so `--fix` and `--interactive` both require `--manifest`, and the two cannot be combined with each other. A usage error exits `2`.
 
 ---

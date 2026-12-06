@@ -32,6 +32,12 @@ internal sealed record SelectorCheckResult(
     string? Suggestion,
     string? Note)
 {
+    /// <summary>
+    /// The arguments of the locator call after <see cref="Selector"/>, as written in the source,
+    /// such as <c>name: "Save"</c>. Null when the call passes only its first argument.
+    /// </summary>
+    public string? Arguments { get; init; }
+
     /// <summary>Ranked list of repair suggestions (first is top).</summary>
     public IReadOnlyList<RepairSuggestion>? Suggestions { get; init; }
 

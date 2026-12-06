@@ -135,6 +135,135 @@ public class CheckSelectorsCommandIntegrationTests
     }
 
     [TestMethod]
+    public async Task Run_LaterArgumentsMatchingNothing_ReportBrokenAndFailCi()
+    {
+        // Each locator matches nothing, though the same call without its second argument
+        // matches one element.
+        WriteSource("NoMatch.cs", """
+                    page.GetByRole("button", name: "Submit");
+                    page.GetByText("save", exact: true);
+                    page.GetByLabel("mail", exact: true);
+                    page.Locator("button", new LocatorOptions { HasText = "Submit" });
+            """);
+        var url = "data:text/html,<button>Save</button><label>Email <input></label>";
+        var jsonPath = Path.Combine(_workDir, "results.json");
+
+        var stdout = new StringWriter();
+        var runner = new CheckSelectorsRunner(stdout, new StringWriter(), useColor: false);
+
+        var code = await runner.RunAsync("*.cs", null, url, ci: true, jsonPath, CancellationToken.None);
+
+        Assert.AreEqual(1, code, stdout.ToString());
+        var results = JsonSerializer.Deserialize(
+            await File.ReadAllTextAsync(jsonPath), CheckResultsJsonContext.Default.ListSelectorCheckResult)!;
+        Assert.AreEqual(4, results.Count);
+        foreach (var r in results)
+        {
+            Assert.AreEqual(SelectorCheckStatus.Broken, r.Status, $"line {r.SourceLine}");
+            Assert.AreEqual(0, r.MatchCount, $"line {r.SourceLine}");
+        }
+        StringAssert.Contains(stdout.ToString(), "GetByRole(button, name: \"Submit\")");
+        Assert.AreEqual("name: \"Submit\"", results[0].Arguments);
+    }
+
+    [TestMethod]
+    public async Task Run_LaterArgumentsMatchingOne_ReportHealthy()
+    {
+        // Without their second argument, both calls match both buttons.
+        WriteSource("OneMatch.cs", """
+                    page.GetByText("Save", exact: true);
+                    page.GetByRole("button", name: "Save");
+            """);
+        var url = "data:text/html,<button>Save</button><button>Save all</button>";
+
+        var stdout = new StringWriter();
+        var runner = new CheckSelectorsRunner(stdout, new StringWriter(), useColor: false);
+
+        var code = await runner.RunAsync("*.cs", null, url, ci: true, null, CancellationToken.None);
+
+        Assert.AreEqual(0, code);
+        StringAssert.Contains(stdout.ToString(), "2 healthy", stdout.ToString());
+        Assert.IsFalse(stdout.ToString().Contains("AMBIGUOUS"), stdout.ToString());
+    }
+
+    [TestMethod]
+    public async Task Run_LaterArgumentNotStatic_IsSkipped()
+    {
+        WriteSource("Variable.cs", """
+                    var label = "Submit";
+                    page.GetByRole("button", name: label);
+            """);
+        var url = "data:text/html,<button>Save</button>";
+
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var runner = new CheckSelectorsRunner(stdout, stderr, useColor: false);
+
+        var code = await runner.RunAsync("*.cs", null, url, ci: true, null, CancellationToken.None);
+
+        Assert.AreEqual(0, code, "A call that cannot be checked must not count as broken under --ci");
+        StringAssert.Contains(stdout.ToString(), "SKIPPED");
+        StringAssert.Contains(stdout.ToString(), "1 skipped");
+        StringAssert.Contains(stderr.ToString(), "'name' argument to 'GetByRole'");
+    }
+
+    [TestMethod]
+    public async Task Run_FixThenRecheck_RepairedSelectorsAreHealthy()
+    {
+        // Each live element shares its text with a sibling, so a repair picks it out only
+        // through its name or exact argument, and the next run has to check that argument.
+        WriteSource("RoundTrip.cs", """
+                    page.Locator("#old-save");
+                    page.Locator("#old-draft");
+            """);
+        var url = "data:text/html,<button>Save</button><button>Save all</button><span>Draft</span><span>Draft copy</span>";
+        var sourceFile = Path.Combine(_workDir, "RoundTrip.cs");
+
+        static DomFingerprint Fingerprint(string tag, string text)
+        {
+            var attributes = new Dictionary<string, string>();
+            return new DomFingerprint(
+                tag, attributes, text, "html > body",
+                DomFingerprintBuilder.ComputeHash(tag, attributes, text, "html > body"));
+        }
+
+        var manifest = new SelectorManifest(new[]
+        {
+            new SelectorEntry("#old-save", "Locator", sourceFile, 3, url, Fingerprint("button", "Save")),
+            new SelectorEntry("#old-draft", "Locator", sourceFile, 4, url, Fingerprint("span", "Draft")),
+        });
+        var manifestPath = Path.Combine(_workDir, "RoundTrip.selectors.json");
+        await SelectorManifestWriter.WriteAsync(manifest, manifestPath);
+
+        var fixOutput = new StringWriter();
+        var fixer = new CheckSelectorsRunner(fixOutput, new StringWriter(), useColor: false);
+        var fixCode = await fixer.RunAsync(
+            "*.cs", manifestPath, baseUrl: null, ci: true, jsonOutputPath: null,
+            fix: true, backup: false, CancellationToken.None);
+
+        Assert.AreEqual(0, fixCode, fixOutput.ToString());
+        var rewritten = await File.ReadAllTextAsync(sourceFile);
+        StringAssert.Contains(rewritten, "page.GetByRole(\"button\", name: \"Save\");", rewritten);
+        StringAssert.Contains(rewritten, "page.GetByText(\"Draft\", exact: true);", rewritten);
+
+        var jsonPath = Path.Combine(_workDir, "recheck.json");
+        var recheckOutput = new StringWriter();
+        var rechecker = new CheckSelectorsRunner(recheckOutput, new StringWriter(), useColor: false);
+        var recheckCode = await rechecker.RunAsync(
+            "*.cs", manifestPath: null, baseUrl: url, ci: true, jsonPath, CancellationToken.None);
+
+        Assert.AreEqual(0, recheckCode, recheckOutput.ToString());
+        var results = JsonSerializer.Deserialize(
+            await File.ReadAllTextAsync(jsonPath), CheckResultsJsonContext.Default.ListSelectorCheckResult)!;
+        Assert.AreEqual(2, results.Count);
+        foreach (var r in results)
+        {
+            Assert.AreEqual(SelectorCheckStatus.Healthy, r.Status, recheckOutput.ToString());
+            Assert.AreEqual(1, r.MatchCount, recheckOutput.ToString());
+        }
+    }
+
+    [TestMethod]
     public async Task Run_JsonOutput_WritesDeserializableFile()
     {
         WriteSource("Json.cs", "        page.GetByTestId(\"submit\");");

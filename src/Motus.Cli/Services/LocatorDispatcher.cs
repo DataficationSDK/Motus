@@ -14,17 +14,20 @@ internal static class LocatorDispatcher
         ArgumentNullException.ThrowIfNull(page);
         ArgumentNullException.ThrowIfNull(selector);
 
+        // Pass the later arguments too: without them the locator is broader than the one the
+        // test runs, and its match count says nothing about whether the test will find its element.
         var arg = selector.Selector;
+        var exact = selector.Exact;
         return selector.LocatorMethod switch
         {
-            "GetByRole"        => page.GetByRole(NormalizeRole(arg)),
-            "GetByText"        => page.GetByText(arg),
-            "GetByLabel"       => page.GetByLabel(arg),
-            "GetByPlaceholder" => page.GetByPlaceholder(arg),
+            "GetByRole"        => page.GetByRole(NormalizeRole(arg), selector.Name),
+            "GetByText"        => page.GetByText(arg, exact),
+            "GetByLabel"       => page.GetByLabel(arg, exact),
+            "GetByPlaceholder" => page.GetByPlaceholder(arg, exact),
             "GetByTestId"      => page.GetByTestId(arg),
-            "GetByTitle"       => page.GetByTitle(arg),
-            "GetByAltText"     => page.GetByAltText(arg),
-            _                  => page.Locator(arg),
+            "GetByTitle"       => page.GetByTitle(arg, exact),
+            "GetByAltText"     => page.GetByAltText(arg, exact),
+            _                  => page.Locator(arg, selector.Options),
         };
     }
 

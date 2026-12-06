@@ -227,6 +227,168 @@ public class SelectorParserTests
     }
 
     [TestMethod]
+    public void ParseSource_GetByRoleName_ReadInEveryArgumentForm()
+    {
+        const string source = """
+            class T {
+                void M() {
+                    page.GetByRole("button", name: "Save");
+                    page.GetByRole("button", "Save");
+                    page.GetByRole(name: "Save", role: "button");
+                    page.GetByRole(AriaRole.Button, name: nameof(Save));
+                    page.GetByRole("button", name: null);
+                    page.GetByRole("button");
+                }
+            }
+            """;
+
+        var result = SelectorParser.ParseSource(source, SourceFile);
+
+        Assert.AreEqual(6, result.Selectors.Count);
+        Assert.AreEqual(0, result.Warnings.Count);
+        for (var i = 0; i < 4; i++)
+        {
+            var sel = result.Selectors[i];
+            Assert.AreEqual("Save", sel.Name, $"line {sel.SourceLine}");
+            Assert.IsNull(sel.SkipReason, $"line {sel.SourceLine}");
+        }
+        Assert.AreEqual("button", result.Selectors[2].Selector,
+            "a named role argument written second is still the role");
+        Assert.AreEqual("AriaRole.Button", result.Selectors[3].Selector);
+        Assert.IsNull(result.Selectors[4].Name);
+        Assert.AreEqual("name: null", result.Selectors[4].Arguments);
+        Assert.IsNull(result.Selectors[5].Name);
+        Assert.IsNull(result.Selectors[5].Arguments);
+    }
+
+    [TestMethod]
+    public void ParseSource_ExactArgument_ReadForEveryTextMethod()
+    {
+        const string source = """
+            class T {
+                void M() {
+                    page.GetByText("Save", exact: true);
+                    page.GetByLabel("Email", true);
+                    page.GetByPlaceholder(exact: true, text: "you@example.com");
+                    page.GetByTitle("Help", exact: false);
+                    page.GetByAltText("Logo", exact: null);
+                }
+            }
+            """;
+
+        var result = SelectorParser.ParseSource(source, SourceFile);
+
+        Assert.AreEqual(5, result.Selectors.Count);
+        Assert.AreEqual(0, result.Warnings.Count);
+        Assert.AreEqual(true, result.Selectors[0].Exact);
+        Assert.AreEqual(true, result.Selectors[1].Exact);
+        Assert.AreEqual(true, result.Selectors[2].Exact);
+        Assert.AreEqual("you@example.com", result.Selectors[2].Selector);
+        Assert.AreEqual(false, result.Selectors[3].Exact);
+        Assert.IsNull(result.Selectors[4].Exact);
+        Assert.IsTrue(result.Selectors.All(s => s.SkipReason is null));
+    }
+
+    [TestMethod]
+    public void ParseSource_LocatorOptions_ReadsWhatChangesTheMatch()
+    {
+        const string source = """
+            class T {
+                void M() {
+                    page.Locator("li", new LocatorOptions { HasText = "Save" });
+                    page.Locator("li", new() { HasText = "Save", PierceShadow = false, Timeout = 500 });
+                    page.Locator("li", options: new Motus.Abstractions.LocatorOptions { Timeout = 500 });
+                    page.Locator("li", null);
+                }
+            }
+            """;
+
+        var result = SelectorParser.ParseSource(source, SourceFile);
+
+        Assert.AreEqual(4, result.Selectors.Count);
+        Assert.AreEqual(0, result.Warnings.Count);
+        Assert.AreEqual("Save", result.Selectors[0].Options?.HasText);
+        Assert.IsNull(result.Selectors[0].Options?.PierceShadow);
+        Assert.AreEqual("Save", result.Selectors[1].Options?.HasText);
+        Assert.AreEqual(false, result.Selectors[1].Options?.PierceShadow);
+        Assert.IsNull(result.Selectors[2].Options, "a timeout does not change what the locator matches");
+        Assert.IsNull(result.Selectors[3].Options);
+        Assert.IsTrue(result.Selectors.All(s => s.SkipReason is null));
+    }
+
+    [TestMethod]
+    public void ParseSource_LaterArgumentNotStatic_SkipsTheCallWithAWarning()
+    {
+        const string source = """
+            class T {
+                void M(string label, bool exact, LocatorOptions options) {
+                    page.GetByRole("button", name: label);
+                    page.GetByRole("button", name: $"Save {label}");
+                    page.GetByText("Save", exact: exact);
+                    page.Locator("li", options);
+                    page.Locator("li", new LocatorOptions { Has = inner });
+                    page.Locator("li", new LocatorOptions { HasText = label });
+                    page.GetByRole(AriaRole.Button, new() { Name = "Save" });
+                    page.GetByTestId("submit", "extra");
+                }
+            }
+            """;
+
+        var result = SelectorParser.ParseSource(source, SourceFile);
+
+        Assert.AreEqual(8, result.Selectors.Count);
+        Assert.AreEqual(8, result.Warnings.Count);
+        foreach (var sel in result.Selectors)
+        {
+            Assert.IsNotNull(sel.SkipReason, $"line {sel.SourceLine} should be skipped");
+            Assert.IsFalse(sel.IsInterpolated);
+        }
+        StringAssert.Contains(result.Selectors[0].SkipReason, "'name'");
+        StringAssert.Contains(result.Selectors[2].SkipReason, "'exact'");
+        StringAssert.Contains(result.Selectors[3].SkipReason, "'options'");
+        StringAssert.Contains(result.Selectors[4].SkipReason, "'Has'");
+        StringAssert.Contains(result.Selectors[5].SkipReason, "'HasText'");
+        StringAssert.Contains(result.Selectors[7].SkipReason, "no parameter");
+        Assert.AreEqual("name: label", result.Selectors[0].Arguments);
+        StringAssert.Contains(result.Warnings[0].Message, "skipped");
+    }
+
+    [TestMethod]
+    public void ParseSource_RepairSuggestionForms_ReadBackWithTheirArguments()
+    {
+        // --fix writes the top suggestion into the source, so the next run has to read every
+        // argument of what it wrote, or a repaired selector is checked as a broader one.
+        var suggestions = new[]
+        {
+            RepairSuggestionPipeline.TranslateToLocatorCall("role", "role=button[name=\"Save\"]"),
+            RepairSuggestionPipeline.TranslateToLocatorCall("text", "text=\"Save\""),
+            SuggestionBuilder.Build(new FingerprintCandidate(
+                "div", new Dictionary<string, string> { ["role"] = "tab" }, "Save", "html > body")),
+        };
+        Assert.AreEqual("GetByRole(\"button\", name: \"Save\")", suggestions[0]);
+        Assert.AreEqual("GetByText(\"Save\", exact: true)", suggestions[1]);
+        Assert.AreEqual("GetByRole(\"tab\", name: \"Save\")", suggestions[2]);
+
+        var source = $$"""
+            class T {
+                void M() {
+                    page.{{suggestions[0]}};
+                    page.{{suggestions[1]}};
+                    page.{{suggestions[2]}};
+                }
+            }
+            """;
+
+        var result = SelectorParser.ParseSource(source, SourceFile);
+
+        Assert.AreEqual(3, result.Selectors.Count);
+        Assert.AreEqual(0, result.Warnings.Count);
+        Assert.AreEqual("Save", result.Selectors[0].Name);
+        Assert.AreEqual(true, result.Selectors[1].Exact);
+        Assert.AreEqual("Save", result.Selectors[2].Name);
+    }
+
+    [TestMethod]
     public async Task ParseGlobAsync_ResolvesGlobAndAggregates()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"motus-parser-test-{Guid.NewGuid():N}");

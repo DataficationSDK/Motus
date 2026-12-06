@@ -109,6 +109,12 @@ internal sealed class CheckSelectorsRunner
                 continue;
             }
 
+            if (selector.SkipReason is not null)
+            {
+                results.Add(ToSkipped(selector, pageUrl: "", note: selector.SkipReason));
+                continue;
+            }
+
             if (manifestLookup is not null)
             {
                 if (!manifestLookup.TryGetValue((selector.Selector, selector.LocatorMethod), out var entry))
@@ -213,7 +219,10 @@ internal sealed class CheckSelectorsRunner
             return new SelectorCheckResult(
                 SelectorCheckStatus.Broken,
                 parsed.Selector, parsed.LocatorMethod, parsed.SourceFile, parsed.SourceLine,
-                pageUrl, MatchCount: 0, Suggestion: null, Note: $"dispatch error: {ex.Message}");
+                pageUrl, MatchCount: 0, Suggestion: null, Note: $"dispatch error: {ex.Message}")
+            {
+                Arguments = parsed.Arguments,
+            };
         }
 
         var status = count switch
@@ -243,6 +252,7 @@ internal sealed class CheckSelectorsRunner
             parsed.Selector, parsed.LocatorMethod, parsed.SourceFile, parsed.SourceLine,
             pageUrl, MatchCount: count, Suggestion: topSuggestion, Note: null)
         {
+            Arguments = parsed.Arguments,
             Suggestions = suggestions,
         };
     }
@@ -308,7 +318,10 @@ internal sealed class CheckSelectorsRunner
     private static SelectorCheckResult ToSkipped(ParsedSelector s, string pageUrl, string note) =>
         new(SelectorCheckStatus.Skipped,
             s.Selector, s.LocatorMethod, s.SourceFile, s.SourceLine,
-            pageUrl, MatchCount: 0, Suggestion: null, Note: note);
+            pageUrl, MatchCount: 0, Suggestion: null, Note: note)
+        {
+            Arguments = s.Arguments,
+        };
 
     /// <summary>
     /// Interactive variant of <see cref="RunAsync(string, string?, string?, bool, string?, bool, bool, CancellationToken)"/>:
@@ -378,6 +391,12 @@ internal sealed class CheckSelectorsRunner
             if (selector.IsInterpolated)
             {
                 results.Add(ToSkipped(selector, "", "interpolated selector cannot be validated statically"));
+                continue;
+            }
+
+            if (selector.SkipReason is not null)
+            {
+                results.Add(ToSkipped(selector, "", selector.SkipReason));
                 continue;
             }
 
