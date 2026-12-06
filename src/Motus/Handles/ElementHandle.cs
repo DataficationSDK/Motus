@@ -26,7 +26,7 @@ internal sealed class ElementHandle : JsHandle, IElementHandle
 
         if (result.ExceptionDetails is not null)
             throw new InvalidOperationException(
-                $"GetAttribute failed: {result.ExceptionDetails.Text}");
+                $"GetAttribute failed: {result.ExceptionDetails.Describe()}");
 
         if (result.Result.Type == "object" && result.Result.Subtype == "null")
             return null;
@@ -49,7 +49,7 @@ internal sealed class ElementHandle : JsHandle, IElementHandle
 
         if (result.ExceptionDetails is not null)
             throw new InvalidOperationException(
-                $"TextContent failed: {result.ExceptionDetails.Text}");
+                $"TextContent failed: {result.ExceptionDetails.Describe()}");
 
         if (result.Result.Type == "object" && result.Result.Subtype == "null")
             return null;
@@ -78,7 +78,7 @@ internal sealed class ElementHandle : JsHandle, IElementHandle
 
         if (result.ExceptionDetails is not null)
             throw new InvalidOperationException(
-                $"BoundingBox failed: {result.ExceptionDetails.Text}");
+                $"BoundingBox failed: {result.ExceptionDetails.Describe()}");
 
         if (result.Result.Type == "object" && result.Result.Subtype == "null")
             return null;

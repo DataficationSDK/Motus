@@ -343,29 +343,47 @@ internal sealed class Locator : ILocator
         return index >= 0 && index < handles.Count ? handles[index] : null;
     }
 
+    // The most matches passed to the page as the arguments of one call. Chromium pushes every
+    // argument onto a stack of under 1 MB, so a call with more than about 118,000 of them fails
+    // with "Maximum call stack size exceeded". This stays well clear of that, and a match set that
+    // fits is sent in one call as before. Settable so tests can reach the batched path with a few
+    // elements.
+    internal static int MaxArgumentsPerCall { get; set; } = 50_000;
+
     // Runs _steps from firstStep onward in the page, starting from the given matches, which are
     // passed as the call's arguments.
+    //
+    // A match set too large for one call is first gathered into an array in the page, a batch per
+    // call, and the steps then run with that array as their receiver and the last batch as their
+    // arguments. The steps empty the array once they have read it, so the remote object left
+    // behind holds no elements. Only Runtime.callFunctionOn is used to do it, so it works through
+    // the WebDriver BiDi translation as the single call does.
     private async Task<Resolution> RunStepsInPageAsync(
         IReadOnlyList<IElementHandle> handles, int firstStep, CancellationToken ct)
     {
-        var arguments = new RuntimeCallArgument[handles.Count];
-        for (var i = 0; i < handles.Count; i++)
-            arguments[i] = new RuntimeCallArgument(ObjectId: ((ElementHandle)handles[i]).ObjectId);
+        var receiver = ((ElementHandle)handles[0]).ObjectId;
+        var start = 0;
 
-        var result = await Session.SendAsync(
-            "Runtime.callFunctionOn",
-            new RuntimeCallFunctionOnParams(
-                FunctionDeclaration: _stepsFunction ??= BuildStepsFunction(firstStep),
-                ObjectId: ((ElementHandle)handles[0]).ObjectId,
-                Arguments: arguments,
-                ReturnByValue: false,
-                AwaitPromise: false),
-            CdpJsonContext.Default.RuntimeCallFunctionOnParams,
-            CdpJsonContext.Default.RuntimeCallFunctionOnResult,
-            ct).ConfigureAwait(false);
+        if (handles.Count > MaxArgumentsPerCall)
+        {
+            // The array is made empty and filled afterwards rather than returned full, because
+            // WebDriver BiDi serializes everything a call returns.
+            var gathered = await CallInPageAsync(
+                "function() { return []; }", receiver, arguments: null, ct).ConfigureAwait(false);
+            receiver = gathered.Result.ObjectId ?? throw new MotusException(
+                $"Resolving {Description} failed in the page: no array came back to gather the matches into.");
 
-        if (result.ExceptionDetails is not null)
-            throw new InvalidOperationException($"Descendant query failed: {result.ExceptionDetails.Text}");
+            for (; handles.Count - start > MaxArgumentsPerCall; start += MaxArgumentsPerCall)
+            {
+                await CallInPageAsync(
+                    "function() { for (var i = 0; i < arguments.length; i++) this.push(arguments[i]); }",
+                    receiver, ToArguments(handles, start, MaxArgumentsPerCall), ct).ConfigureAwait(false);
+            }
+        }
+
+        var result = await CallInPageAsync(
+            _stepsFunction ??= BuildStepsFunction(firstStep),
+            receiver, ToArguments(handles, start, handles.Count - start), ct).ConfigureAwait(false);
 
         if (result.Result.ObjectId is null)
             return new Resolution([], firstStep, handles.Count);
@@ -398,6 +416,44 @@ internal sealed class Locator : ILocator
         return emptiedAt is int offset && inputCount is int count
             ? new Resolution([], firstStep + offset, count)
             : new Resolution([], firstStep, handles.Count);
+    }
+
+    private static RuntimeCallArgument[] ToArguments(IReadOnlyList<IElementHandle> handles, int start, int count)
+    {
+        var arguments = new RuntimeCallArgument[count];
+        for (var i = 0; i < count; i++)
+            arguments[i] = new RuntimeCallArgument(ObjectId: ((ElementHandle)handles[start + i]).ObjectId);
+        return arguments;
+    }
+
+    // A script that throws while resolving fails the same way on every attempt, an invalid chained
+    // selector or a match set too large to pass, so it is reported with the page's own message in
+    // an exception the retry loops do not take for an element that has not appeared yet. Only the
+    // first line is kept, since the stack under it points into the engine's own script.
+    private async Task<RuntimeCallFunctionOnResult> CallInPageAsync(
+        string function, string objectId, RuntimeCallArgument[]? arguments, CancellationToken ct)
+    {
+        var result = await Session.SendAsync(
+            "Runtime.callFunctionOn",
+            new RuntimeCallFunctionOnParams(
+                FunctionDeclaration: function,
+                ObjectId: objectId,
+                Arguments: arguments,
+                ReturnByValue: false,
+                AwaitPromise: false),
+            CdpJsonContext.Default.RuntimeCallFunctionOnParams,
+            CdpJsonContext.Default.RuntimeCallFunctionOnResult,
+            ct).ConfigureAwait(false);
+
+        if (result.ExceptionDetails is not null)
+        {
+            var reason = result.ExceptionDetails.Describe();
+            var lineEnd = reason.IndexOf('\n');
+            throw new MotusException(
+                $"Resolving {Description} failed in the page: {(lineEnd < 0 ? reason : reason[..lineEnd])}");
+        }
+
+        return result;
     }
 
     // The in-page half of resolution. It receives the matches as its arguments and applies each
@@ -465,6 +521,10 @@ internal sealed class Locator : ILocator
 
         return "function() {\n" + shadowHelper + "\n    var steps = " + program + ";\n" + $$"""
                 var current = Array.prototype.slice.call(arguments);
+                if (Array.isArray(this)) {
+                    current = this.concat(current);
+                    this.length = 0;
+                }
                 for (var s = 0; s < steps.length; s++) {
                     var step = steps[s], next = [], seen = new Set(), i, j;
                     if (step[0] === 'query') {
@@ -552,7 +612,7 @@ internal sealed class Locator : ILocator
 
         if (result.ExceptionDetails is not null)
             throw new InvalidOperationException(
-                $"Evaluation failed: {result.ExceptionDetails.Text}");
+                $"Evaluation failed: {result.ExceptionDetails.Describe()}");
 
         if (result.Result.Value is JsonElement element)
             return element.Deserialize<T>(CdpJsonContext.Default.Options)!;
@@ -582,7 +642,7 @@ internal sealed class Locator : ILocator
 
         if (result.ExceptionDetails is not null)
             throw new InvalidOperationException(
-                $"Evaluation failed: {result.ExceptionDetails.Text}");
+                $"Evaluation failed: {result.ExceptionDetails.Describe()}");
     }
 
     private async Task<BoundingBox> GetBoundingBoxOrThrowAsync(string objectId, CancellationToken ct)

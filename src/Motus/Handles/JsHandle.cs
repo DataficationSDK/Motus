@@ -44,7 +44,7 @@ internal class JsHandle : IJSHandle
 
         if (result.ExceptionDetails is not null)
             throw new InvalidOperationException(
-                $"Evaluation failed: {result.ExceptionDetails.Text}");
+                $"Evaluation failed: {result.ExceptionDetails.Describe()}");
 
         return DeserializeValue<T>(result.Result);
     }
@@ -67,7 +67,7 @@ internal class JsHandle : IJSHandle
 
         if (result.ExceptionDetails is not null)
             throw new InvalidOperationException(
-                $"GetProperty failed: {result.ExceptionDetails.Text}");
+                $"GetProperty failed: {result.ExceptionDetails.Describe()}");
 
         if (result.Result.ObjectId is null)
             throw new InvalidOperationException("Property is not an object and cannot be wrapped in a handle.");
@@ -92,7 +92,7 @@ internal class JsHandle : IJSHandle
 
         if (result.ExceptionDetails is not null)
             throw new InvalidOperationException(
-                $"JsonValue failed: {result.ExceptionDetails.Text}");
+                $"JsonValue failed: {result.ExceptionDetails.Describe()}");
 
         return DeserializeValue<T>(result.Result);
     }
