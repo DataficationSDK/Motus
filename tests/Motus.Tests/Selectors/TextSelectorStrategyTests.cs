@@ -97,6 +97,18 @@ public class TextSelectorStrategyTests
         Assert.AreEqual(("Quoted\"", false), TextSelectorStrategy.Parse("text=Quoted\""));
     }
 
+    [TestMethod]
+    public void ReadsAlike_TheLooseAndQuotedFormOfOneText()
+    {
+        IInPageSelectorGenerator strategy = new TextSelectorStrategy();
+
+        Assert.IsTrue(strategy.ReadsAlike("text=Upload", "text=\"Upload\""));
+        Assert.IsTrue(strategy.ReadsAlike("text=\"Upload\"", "text=Upload"));
+        Assert.IsFalse(strategy.ReadsAlike("text=Like", "text=Liked"));
+        Assert.IsFalse(strategy.ReadsAlike("text=Like", "text=\"Liked\""));
+        Assert.IsFalse(strategy.ReadsAlike("text=Save", "text=save"));
+    }
+
     // --- The query sent to the page ---
 
     [TestMethod]

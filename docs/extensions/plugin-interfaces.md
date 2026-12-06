@@ -23,6 +23,8 @@ Motus exposes eight extensibility interfaces that plugins can implement to parti
 
 `GenerateSelector` is called during recording and codegen. Returning `null` signals that this strategy passes on the element; another strategy or the built-in fallback will be tried.
 
+While recording, `GenerateSelector` runs after the page has handled the action, so it sees the element as the page's own handlers left it. A button that relabels itself on click, a "Copy" that becomes "Copied!", reads with its new label by then, and a selector built from that label finds nothing when the recorded test replays. The built-in strategies avoid this by also building their selectors inside the page's event, before those handlers run. A custom strategy that reads text or other state a click can change should keep that in mind.
+
 ### Example
 
 ```csharp

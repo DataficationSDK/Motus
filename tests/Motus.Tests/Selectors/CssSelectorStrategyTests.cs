@@ -114,4 +114,16 @@ public class CssSelectorStrategyTests
         Assert.IsFalse(allSent.Any(s => s.Contains("queryShadow")),
             "pierceShadow=false should NOT use queryShadow function");
     }
+
+    [TestMethod]
+    public void ReadsAlike_TheBareTagAndTheFirstOfItsType()
+    {
+        IInPageSelectorGenerator strategy = new CssSelectorStrategy();
+
+        Assert.IsTrue(strategy.ReadsAlike("css=div.list > div", "css=div.list > div:nth-of-type(1)"));
+        Assert.IsTrue(strategy.ReadsAlike("css=ul > li:nth-of-type(1) > a", "css=ul > li > a"));
+        Assert.IsFalse(strategy.ReadsAlike("css=ul > li:nth-of-type(2)", "css=ul > li:nth-of-type(3)"));
+        Assert.IsFalse(strategy.ReadsAlike("css=ul > li:nth-of-type(1)", "css=ul > li:nth-of-type(10)"));
+        Assert.IsFalse(strategy.ReadsAlike("css=div.menu > span", "css=div.menu.open > span"));
+    }
 }

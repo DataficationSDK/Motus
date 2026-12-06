@@ -78,7 +78,7 @@ public sealed class ActionCaptureEngine : IActionCaptureEngine
         await _page.ExposeBindingInternalAsync(_options.BindingName, OnBindingCalledAsync);
 
         // Inject listener script for future navigations
-        var script = RecorderScript.GetSource(_options.BindingName);
+        var script = RecorderScript.GetSource(_options.BindingName, strategies);
         await _page.AddInitScriptInternalAsync(script);
 
         // Also evaluate immediately on the current page

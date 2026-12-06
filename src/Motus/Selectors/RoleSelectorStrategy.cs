@@ -8,7 +8,7 @@ namespace Motus;
 /// Supports optional name filter: role=button[name="Submit"]
 /// Uses CDP Accessibility domain for resolution.
 /// </summary>
-internal sealed class RoleSelectorStrategy : ISelectorStrategy
+internal sealed class RoleSelectorStrategy : ISelectorStrategy, IInPageSelectorGenerator
 {
     private volatile bool _accessibilityEnabled;
 
@@ -87,8 +87,10 @@ internal sealed class RoleSelectorStrategy : ISelectorStrategy
     }
 
     public async Task<string?> GenerateSelector(IElementHandle element, CancellationToken ct = default)
-    {
-        var result = await element.EvaluateAsync<string?>(
+        => ToSelector(await element.EvaluateAsync<string?>(GeneratorFunction).ConfigureAwait(false));
+
+    // Returns the role and the name, tab separated, for ToSelector to format.
+    public string GeneratorFunction =>
             """
             function() {
                 var el = this;
@@ -116,8 +118,10 @@ internal sealed class RoleSelectorStrategy : ISelectorStrategy
                 if (name && name.length <= 100) return role + '\t' + name;
                 return role + '\t';
             }
-            """).ConfigureAwait(false);
+            """;
 
+    public string? ToSelector(string? result)
+    {
         if (result is null)
             return null;
 
