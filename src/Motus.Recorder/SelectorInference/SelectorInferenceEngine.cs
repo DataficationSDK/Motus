@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Motus.Abstractions;
 
 namespace Motus.Recorder.SelectorInference;
@@ -25,7 +26,8 @@ internal sealed class SelectorInferenceEngine
     /// <summary>
     /// Infers a unique selector for the element at the given coordinates.
     /// When a <paramref name="targetId"/> is provided, retrieves the element captured
-    /// at event time (surviving DOM mutations). Falls back to coordinate-based hit-testing.
+    /// at event time (surviving DOM mutations), along with the selectors the in-page strategies
+    /// built for it then. Falls back to coordinate-based hit-testing.
     /// </summary>
     internal async Task<string?> InferAsync(double x, double y, int? targetId, CancellationToken ct)
     {
@@ -48,10 +50,13 @@ internal sealed class SelectorInferenceEngine
         {
             ElementHandle? element = null;
             int? backendNodeId = null;
+            IReadOnlyDictionary<string, string?>? atEvent = null;
 
             if (targetId is not null)
             {
                 element = await ResolveTargetAsync(targetId.Value, linkedCt);
+                if (element is not null)
+                    atEvent = await ReadEventTimeSelectorsAsync(targetId.Value, linkedCt);
             }
 
             if (element is null)
@@ -71,6 +76,23 @@ internal sealed class SelectorInferenceEngine
                 try
                 {
                     var selector = await strategy.GenerateSelector(element!, linkedCt);
+
+                    // The page's handlers have run since the event. When this strategy read the
+                    // element differently inside the event, they changed what it reads, and only
+                    // the reading from the event describes the page a replay starts from.
+                    if (atEvent is not null
+                        && strategy is IInPageSelectorGenerator inPage
+                        && atEvent.TryGetValue(strategy.StrategyName, out var generated))
+                    {
+                        var eventSelector = inPage.ToSelector(generated);
+                        if (!string.Equals(eventSelector, selector, StringComparison.Ordinal))
+                        {
+                            if (await HoldsFromEventAsync(strategy, selector, eventSelector, backendNodeId, linkedCt))
+                                return new SelectorInferenceResult(eventSelector, "Locator", backendNodeId);
+                            continue;
+                        }
+                    }
+
                     if (selector is null || selector.Length > _options.MaxSelectorLength)
                         continue;
 
@@ -116,6 +138,93 @@ internal sealed class SelectorInferenceEngine
                 return null;
 
             return new ElementHandle(_page.Session, result.Result.ObjectId);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Decides whether a selector built inside the event can stand for the element. The page it
+    /// was built on is gone, so both checks run on the page as it is now.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The strategy's selector for the element as it is now must find the element and nothing
+    /// else, the check every recorded selector passes. That shows the strategy's reading of this
+    /// element agrees with its own resolution, which a role name, read from the element by a
+    /// heuristic while the accessibility tree has the final say, does not always do.
+    /// </para>
+    /// <para>
+    /// The selector from the event must find no element other than this one. It may find nothing,
+    /// since the element no longer reads as it did; any other element it finds is taken to have
+    /// been there at the event too, and so to be found on replay as well.
+    /// </para>
+    /// </remarks>
+    private async Task<bool> HoldsFromEventAsync(
+        ISelectorStrategy strategy, string? current, string? fromEvent, int? targetNodeId, CancellationToken ct)
+    {
+        if (current is null || fromEvent is null || targetNodeId is null
+            || fromEvent.Length > _options.MaxSelectorLength)
+            return false;
+
+        var currentMatches = await strategy.ResolveAsync(
+            current, _page.MainFrame, pierceShadow: true, ct).ConfigureAwait(false);
+        if (currentMatches.Count != 1 || !await IsNodeAsync(currentMatches[0], targetNodeId.Value, ct))
+            return false;
+
+        var eventMatches = await strategy.ResolveAsync(
+            fromEvent, _page.MainFrame, pierceShadow: true, ct).ConfigureAwait(false);
+        foreach (var match in eventMatches)
+        {
+            if (!await IsNodeAsync(match, targetNodeId.Value, ct))
+                return false;
+        }
+
+        return true;
+    }
+
+    private async Task<bool> IsNodeAsync(IElementHandle handle, int backendNodeId, CancellationToken ct)
+        => handle is ElementHandle element
+           && await TryGetBackendNodeIdAsync(element, ct).ConfigureAwait(false) == backendNodeId;
+
+    /// <summary>
+    /// Reads the selectors the in-page strategies built for the target inside its event, keyed by
+    /// strategy name, or null when the page kept none.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, string?>?> ReadEventTimeSelectorsAsync(
+        int targetId, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _page.Session.SendAsync(
+                "Runtime.evaluate",
+                new RuntimeEvaluateParams(
+                    Expression: $"window.__motus_get_target_selectors__({targetId})",
+                    ReturnByValue: true,
+                    AwaitPromise: false),
+                CdpJsonContext.Default.RuntimeEvaluateParams,
+                CdpJsonContext.Default.RuntimeEvaluateResult,
+                ct).ConfigureAwait(false);
+
+            if (result.ExceptionDetails is not null
+                || result.Result.Value is not { ValueKind: JsonValueKind.Object } value)
+                return null;
+
+            var selectors = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (var property in value.EnumerateObject())
+            {
+                selectors[property.Name] = property.Value.ValueKind == JsonValueKind.String
+                    ? property.Value.GetString()
+                    : null;
+            }
+
+            return selectors;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch
         {

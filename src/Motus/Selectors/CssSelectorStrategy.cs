@@ -6,7 +6,7 @@ namespace Motus;
 /// <summary>
 /// Built-in CSS selector strategy. Prefix: css=
 /// </summary>
-internal sealed class CssSelectorStrategy : ISelectorStrategy
+internal sealed class CssSelectorStrategy : ISelectorStrategy, IInPageSelectorGenerator
 {
     public string StrategyName => "css";
 
@@ -39,8 +39,9 @@ internal sealed class CssSelectorStrategy : ISelectorStrategy
     }
 
     public async Task<string?> GenerateSelector(IElementHandle element, CancellationToken ct = default)
-    {
-        var result = await element.EvaluateAsync<string?>(
+        => await element.EvaluateAsync<string?>(GeneratorFunction).ConfigureAwait(false);
+
+    public string GeneratorFunction =>
             """
             function() {
                 var el = this;
@@ -65,7 +66,7 @@ internal sealed class CssSelectorStrategy : ISelectorStrategy
                 }
                 return 'css=' + parts.join(' > ');
             }
-            """).ConfigureAwait(false);
-        return result;
-    }
+            """;
+
+    public string? ToSelector(string? generated) => generated;
 }

@@ -22,7 +22,7 @@ namespace Motus;
 /// whitespace matches nothing, since every element would otherwise hold it.
 /// </para>
 /// </remarks>
-internal sealed class TextSelectorStrategy : ISelectorStrategy
+internal sealed class TextSelectorStrategy : ISelectorStrategy, IInPageSelectorGenerator
 {
     // Longer text makes a selector that is hard to read and breaks on any copy edit, so the
     // recorder is better served by another strategy.
@@ -62,8 +62,9 @@ internal sealed class TextSelectorStrategy : ISelectorStrategy
     /// text itself starts and ends with a double quote and would read as the quoted form.
     /// </remarks>
     public async Task<string?> GenerateSelector(IElementHandle element, CancellationToken ct = default)
-    {
-        return await element.EvaluateAsync<string?>(
+        => await element.EvaluateAsync<string?>(GeneratorFunction).ConfigureAwait(false);
+
+    public string GeneratorFunction =>
             $$"""
             function() {
                 var el=this;
@@ -85,8 +86,9 @@ internal sealed class TextSelectorStrategy : ISelectorStrategy
                 if(findsOnlyThis(true)) return 'text="'+text+'"';
                 return null;
             }
-            """).ConfigureAwait(false);
-    }
+            """;
+
+    public string? ToSelector(string? generated) => generated;
 
     /// <summary>
     /// Splits a <c>text=</c> selector, with or without its prefix, into its text and whether it

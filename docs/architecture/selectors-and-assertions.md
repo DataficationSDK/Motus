@@ -144,6 +144,8 @@ The recorder and the page object emitter write a generated text selector as `Loc
 
 The recorder ranks all registered strategies by `Priority` descending using `GetAllByPriority()`. For each element, it calls `GenerateSelector` on each strategy in priority order, skipping any that return `null`. The first candidate is then verified for uniqueness by calling `ResolveAsync` and checking that exactly one element is returned. If the candidate is not unique, the next strategy in priority order is tried. CSS is the final fallback. A unique match is only the right match when the strategy generated the selector from an element the selector finds, which is why the text strategy declines an element whose text sits in a child.
 
+While recording, inference runs after the page has handled the action, by which time the page's handlers may have relabeled or restyled the element. The built-in strategies build their selectors with a single in-page function of the element (the internal `IInPageSelectorGenerator`), and the recorder script runs those functions on the event's target in the capture phase, before the page's handlers. When a strategy's selector from the event differs from the one it generates at inference, the recorder takes the one from the event, provided the strategy's current selector resolves to exactly the target and the selector from the event resolves to no other element. See [Recording and Codegen](../guides/recording-and-codegen.md#the-element-as-it-was-when-you-acted).
+
 The `ISelectorStrategy` interface contract for `GenerateSelector` is:
 
 ```csharp

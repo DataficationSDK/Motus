@@ -6,7 +6,7 @@ namespace Motus;
 /// <summary>
 /// Built-in XPath selector strategy. Prefix: xpath=
 /// </summary>
-internal sealed class XPathSelectorStrategy : ISelectorStrategy
+internal sealed class XPathSelectorStrategy : ISelectorStrategy, IInPageSelectorGenerator
 {
     public string StrategyName => "xpath";
 
@@ -30,8 +30,9 @@ internal sealed class XPathSelectorStrategy : ISelectorStrategy
     }
 
     public async Task<string?> GenerateSelector(IElementHandle element, CancellationToken ct = default)
-    {
-        var result = await element.EvaluateAsync<string?>(
+        => await element.EvaluateAsync<string?>(GeneratorFunction).ConfigureAwait(false);
+
+    public string GeneratorFunction =>
             """
             function() {
                 var el = this;
@@ -49,7 +50,7 @@ internal sealed class XPathSelectorStrategy : ISelectorStrategy
                 }
                 return 'xpath=' + parts.join('');
             }
-            """).ConfigureAwait(false);
-        return result;
-    }
+            """;
+
+    public string? ToSelector(string? generated) => generated;
 }

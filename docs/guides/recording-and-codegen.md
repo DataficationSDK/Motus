@@ -80,6 +80,17 @@ Once the element handle is obtained, each registered `ISelectorStrategy` is trie
 
 If no strategy produces a unique selector within the configured inference timeout, the selector is recorded as `null` and a `// TODO:` comment is emitted in the output file.
 
+### The element as it was when you acted
+
+Inference runs after the page has handled the action, and a page often changes the element it handles: a "Show more" toggle reads "Show less", a "Like" becomes "Liked", a button gains an `active` class. A recorded test replays from the page as it was before the action, so a selector built from the changed element would find nothing.
+
+The built-in strategies (test id, role, text, CSS and XPath) therefore also build their selectors inside the recorder's event listener, which runs in the capture phase ahead of the page's handlers: at `pointerdown` for a click, at `click` for a checkbox or radio, at the first `input` of a fill, and at `change` for a select. When a strategy's selector from the event differs from the one it builds at inference, the one from the event is recorded, on two conditions checked against the page as it is now:
+
+- The strategy's selector for the element as it is now finds exactly that element, as every recorded selector must.
+- The selector from the event finds no element other than the target. It may find nothing at all, since the target no longer reads that way; any other element it finds is taken to be there on replay too.
+
+When either condition fails the strategy is skipped and the next one is tried. Strategies registered by a plugin build their selectors in .NET rather than in the page, so they still read the element as it is at inference.
+
 The default strategy order can be overridden at the `PageAnalysisOptions` level; the `--selector-priority` flag in the CLI is reserved for a future release.
 
 ---

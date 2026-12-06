@@ -6,7 +6,7 @@ namespace Motus;
 /// <summary>
 /// Built-in data-testid selector strategy. Prefix: data-testid=
 /// </summary>
-internal sealed class TestIdSelectorStrategy : ISelectorStrategy
+internal sealed class TestIdSelectorStrategy : ISelectorStrategy, IInPageSelectorGenerator
 {
     private readonly string _attributeName;
 
@@ -49,8 +49,12 @@ internal sealed class TestIdSelectorStrategy : ISelectorStrategy
     }
 
     public async Task<string?> GenerateSelector(IElementHandle element, CancellationToken ct = default)
-    {
-        var value = await element.GetAttributeAsync(_attributeName, ct).ConfigureAwait(false);
-        return value is not null ? $"{_attributeName}={value}" : null;
-    }
+        => ToSelector(await element.GetAttributeAsync(_attributeName, ct).ConfigureAwait(false));
+
+    // Reads the attribute the same way GetAttributeAsync does.
+    public string GeneratorFunction =>
+        $$"""function() { return this.getAttribute("{{JsonEncodedText.Encode(_attributeName)}}"); }""";
+
+    public string? ToSelector(string? value)
+        => value is not null ? $"{_attributeName}={value}" : null;
 }
