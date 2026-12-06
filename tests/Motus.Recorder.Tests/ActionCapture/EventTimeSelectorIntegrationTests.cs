@@ -83,7 +83,15 @@ public class EventTimeSelectorIntegrationTests
 
     private static async Task ClickAsync(IPage page, string css)
     {
-        await page.Locator(css).ClickAsync();
+        var box = await page.Locator(css).BoundingBoxAsync();
+        Assert.IsNotNull(box, css);
+        await page.Mouse.MoveAsync(box.X + box.Width / 2, box.Y + box.Height / 2);
+        await page.Mouse.DownAsync();
+        // Each binding call reaches the recorder on a task of its own, so a mouseup that follows
+        // its mousedown at once can be handled first, and the click is then dropped. The pause
+        // keeps the two in order; these tests are about the selector, not that delivery.
+        await Task.Delay(100);
+        await page.Mouse.UpAsync();
         // Gives the inference pump time to resolve the click before the next action runs, so
         // the element it reads has been through its own handler and nothing more.
         await Task.Delay(300);
