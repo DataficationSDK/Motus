@@ -69,4 +69,15 @@ internal sealed class CssSelectorStrategy : ISelectorStrategy, IInPageSelectorGe
             """;
 
     public string? ToSelector(string? generated) => generated;
+
+    // A step without classes is written as its bare tag when no sibling shares the tag, and with
+    // :nth-of-type otherwise, so an element that stays first of its tag while such a sibling is
+    // added or removed keeps its place but switches between the bare tag and :nth-of-type(1).
+    public bool ReadsAlike(string selector, string other)
+        => string.Equals(WithoutFirstOfType(selector), WithoutFirstOfType(other), StringComparison.Ordinal);
+
+    // The generator escapes the colons and parentheses in ids and classes, so this text can only
+    // be one of its own position filters.
+    private static string WithoutFirstOfType(string selector)
+        => selector.Replace(":nth-of-type(1)", "", StringComparison.Ordinal);
 }

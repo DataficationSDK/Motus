@@ -90,6 +90,11 @@ internal sealed class TextSelectorStrategy : ISelectorStrategy, IInPageSelectorG
 
     public string? ToSelector(string? generated) => generated;
 
+    // The loose and the quoted form of one text read the element the same way; which one is
+    // generated depends only on what other elements hold.
+    public bool ReadsAlike(string selector, string other)
+        => string.Equals(Parse(selector).Text, Parse(other).Text, StringComparison.Ordinal);
+
     /// <summary>
     /// Splits a <c>text=</c> selector, with or without its prefix, into its text and whether it
     /// is the quoted, exact form.

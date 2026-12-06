@@ -244,4 +244,124 @@ public class EventTimeSelectorIntegrationTests
         var fresh = await NewPageAsync(html);
         Assert.AreEqual(1, await fresh.Locator(fill.Selector!).CountAsync(), fill.Selector);
     }
+
+    // The cases below leave the clicked element as it was and change only the page around it. A
+    // strategy can then pick another form of the same reading, and the selector it built inside
+    // the event can find an element the action added or moved.
+
+    [TestMethod]
+    public async Task ClickThatWritesItsLabelIntoAStatusLine_IsRecordedByTheLabel()
+    {
+        // At the click "Upload" is the only text holding "upload"; after it, "Uploading..." holds
+        // it too, so the text strategy quotes the label.
+        const string html = """
+            <div class="bar"><span class="act" data-name="upload">Upload</span> <span class="act">Delete</span></div>
+            <div id="status"></div>
+            <script>
+              document.querySelector('[data-name=upload]').onclick = () => {
+                document.getElementById('status').textContent = 'Uploading...';
+              };
+            </script>
+            """;
+
+        var recorded = await RecordAsync(html, page => ClickAsync(page, "[data-name=upload]"));
+
+        AssertSelectors(recorded, "text=\"Upload\"");
+        await AssertReplaysAsync(html, recorded[0].Selector, "upload", attribute: "data-name");
+    }
+
+    [TestMethod]
+    public async Task ClickThatPrependsAToastHoldingItsLabel_IsRecordedByTheLabel()
+    {
+        // The toast also moves every element after it, so neither the classes nor the position of
+        // the clicked element can stand in for its label.
+        const string html = """
+            <div class="bar"><div class="act" data-name="upload">Upload</div><div class="act">Delete</div></div>
+            <script>
+              document.querySelector('[data-name=upload]').onclick = () => {
+                const toast = document.createElement('div');
+                toast.className = 'toast';
+                toast.innerHTML = '<div class="icon">i</div><div class="msg">Uploading...</div>';
+                document.body.prepend(toast);
+              };
+            </script>
+            """;
+
+        var recorded = await RecordAsync(html, page => ClickAsync(page, "[data-name=upload]"));
+
+        AssertSelectors(recorded, "text=\"Upload\"");
+        await AssertReplaysAsync(html, recorded[0].Selector, "upload", attribute: "data-name");
+    }
+
+    [TestMethod]
+    public async Task MenuItemThatOpensAConfirmDialog_IsRecordedByItsLabel()
+    {
+        const string html = """
+            <ul class="menu"><li>Edit</li><li data-name="delete">Delete</li></ul>
+            <script>
+              document.querySelector('[data-name=delete]').onclick = () => {
+                const dialog = document.createElement('div');
+                dialog.className = 'dialog';
+                dialog.innerHTML = '<p>Are you sure you want to delete this item?</p><button>Cancel</button><button>OK</button>';
+                document.body.append(dialog);
+              };
+            </script>
+            """;
+
+        var recorded = await RecordAsync(html, page => ClickAsync(page, "[data-name=delete]"));
+
+        AssertSelectors(recorded, "text=\"Delete\"");
+        await AssertReplaysAsync(html, recorded[0].Selector, "delete", attribute: "data-name");
+    }
+
+    [TestMethod]
+    public async Task ElementThatGainsASiblingOfItsTag_IsRecordedAsTheFirstOfItsType()
+    {
+        // Two elements read "Item", so the text strategy has nothing; the click adds a second div
+        // to the clicked one's list, and a toast that moves the list down the body.
+        const string html = """
+            <div class="list"><div data-name="item">Item</div></div>
+            <div class="other"><div>Item</div></div>
+            <script>
+              document.querySelector('[data-name=item]').onclick = () => {
+                const details = document.createElement('div');
+                details.textContent = 'Details';
+                document.querySelector('.list').append(details);
+                const toast = document.createElement('div');
+                toast.className = 'toast';
+                toast.innerHTML = '<div>Opened</div>';
+                document.body.prepend(toast);
+              };
+            </script>
+            """;
+
+        var recorded = await RecordAsync(html, page => ClickAsync(page, "[data-name=item]"));
+
+        AssertSelectors(recorded, "css=div.list > div:nth-of-type(1)");
+        await AssertReplaysAsync(html, recorded[0].Selector, "item", attribute: "data-name");
+    }
+
+    [TestMethod]
+    public async Task ElementMovedByARowInsertedBeforeIt_IsNotRecordedByItsNewPosition()
+    {
+        // The clicked row moves from second to third. Its position after the click finds nothing
+        // on a fresh page, and its position at the click finds another row now, so no position is
+        // known to find it alone.
+        const string html = """
+            <ul class="rows"><li>Row</li><li data-name="second">Row</li></ul>
+            <script>
+              document.querySelector('[data-name=second]').onclick = () => {
+                const row = document.createElement('li');
+                row.textContent = 'New';
+                document.querySelector('.rows').prepend(row);
+              };
+            </script>
+            """;
+
+        var recorded = await RecordAsync(html, page => ClickAsync(page, "[data-name=second]"));
+
+        Assert.AreEqual(1, recorded.Count);
+        if (recorded[0].Selector is not null)
+            await AssertReplaysAsync(html, recorded[0].Selector, "second", attribute: "data-name");
+    }
 }

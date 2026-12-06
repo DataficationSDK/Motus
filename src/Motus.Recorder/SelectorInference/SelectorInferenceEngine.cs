@@ -77,9 +77,10 @@ internal sealed class SelectorInferenceEngine
                 {
                     var selector = await strategy.GenerateSelector(element!, linkedCt);
 
-                    // The page's handlers have run since the event. When this strategy read the
-                    // element differently inside the event, they changed what it reads, and only
-                    // the reading from the event describes the page a replay starts from.
+                    // The page's handlers have run since the event. When this strategy built
+                    // another selector inside the event, they changed the element or the page
+                    // around it, and the selector from the event describes the page a replay
+                    // starts from.
                     if (atEvent is not null
                         && strategy is IInPageSelectorGenerator inPage
                         && atEvent.TryGetValue(strategy.StrategyName, out var generated))
@@ -89,7 +90,16 @@ internal sealed class SelectorInferenceEngine
                         {
                             if (await HoldsFromEventAsync(strategy, selector, eventSelector, backendNodeId, linkedCt))
                                 return new SelectorInferenceResult(eventSelector, "Locator", backendNodeId);
-                            continue;
+
+                            // The element can read exactly as it did while the form differs,
+                            // because the action added or removed an element the strategy looked
+                            // at to choose the form, such as a status line that repeats a button's
+                            // label. The selector from the event may then find that new element.
+                            // The current one reads the target as the event did, so it gets the
+                            // check that any selector whose reading never changed gets.
+                            if (selector is null || eventSelector is null
+                                || !inPage.ReadsAlike(eventSelector, selector))
+                                continue;
                         }
                     }
 

@@ -24,4 +24,17 @@ internal interface IInPageSelectorGenerator
     /// Turns what <see cref="GeneratorFunction"/> returned into the strategy's selector.
     /// </summary>
     string? ToSelector(string? generated);
+
+    /// <summary>
+    /// Whether two selectors this strategy generated for the same element read it the same way,
+    /// and differ only in how much they say to tell it from the other elements on the page.
+    /// </summary>
+    /// <remarks>
+    /// A generator can choose between forms of one reading by looking at the rest of the page: the
+    /// text strategy quotes a text that other elements hold inside a longer one. An action that
+    /// adds or removes such an element changes the form while the element itself is unchanged.
+    /// The default compares the selectors as they are, which suits a strategy that makes no such
+    /// choice.
+    /// </remarks>
+    bool ReadsAlike(string selector, string other) => string.Equals(selector, other, StringComparison.Ordinal);
 }
