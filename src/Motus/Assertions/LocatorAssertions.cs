@@ -81,7 +81,8 @@ public sealed class LocatorAssertions
             _negate, name, expected,
             _locator.Selector, _locator.ContextUrl,
             AssertionRetryHelper.ResolveTimeout(options?.Timeout),
-            options?.Message, CancellationToken.None);
+            options?.Message, CancellationToken.None,
+            description: _locator.Description);
 
     /// <summary>Asserts that the element is present in the DOM and visible on the page.</summary>
     /// <param name="options">Timeout and failure message overrides.</param>

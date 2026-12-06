@@ -20,7 +20,8 @@ internal static class AssertionRetryHelper
         Func<CancellationToken, Task<(bool passed, string actual)>> condition,
         bool negate, string assertionName, string expected,
         string? selector, string? pageUrl,
-        int timeoutMs, string? customMessage, CancellationToken ct)
+        int timeoutMs, string? customMessage, CancellationToken ct,
+        string? description = null)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromMilliseconds(timeoutMs));
@@ -79,11 +80,18 @@ internal static class AssertionRetryHelper
             if (lastActual == NeverEvaluated && BrowserFailure.IsBrowserLost(lastRetriedError))
                 ExceptionDispatchInfo.Capture(lastRetriedError!).Throw();
 
+            // The exception's Selector stays the selector the locator started from. The message
+            // names the whole chain when there is more to it than that, since what was received
+            // describes what the chain matched and not what its first selector did.
+            var target = description is not null && description != selector
+                ? $" Locator: {description}."
+                : selector is not null ? $" Selector: {selector}." : "";
+
             var negateLabel = negate ? "NOT " : "";
             var message = customMessage
                 ?? $"Assertion {negateLabel}{assertionName} failed after {timeoutMs}ms."
                    + $" Expected: {negateLabel}{expected}. Received: {lastActual}."
-                   + (selector is not null ? $" Selector: {selector}." : "")
+                   + target
                    + (pageUrl is not null ? $" Page: {pageUrl}." : "");
 
             throw new MotusAssertionException(

@@ -396,9 +396,17 @@ public interface ILocator
     /// chain so far matches. The results are flattened in that order (each element's descendants
     /// in document order, element by element) with an element that is found more than once kept
     /// at its first position, and that is the order <see cref="Nth(int)"/>, <see cref="First"/>
-    /// and <see cref="Last"/> count in. Parents found via non-CSS strategies such as <c>xpath=</c>,
-    /// <c>role=</c>, <c>text=</c>, or <c>data-testid=</c> participate normally because the parent
-    /// elements are resolved before the descendant query runs.
+    /// and <see cref="Last"/> count in. When the query walks into shadow roots, the descendants in
+    /// an element's own tree come first and those inside each shadow root under it follow. Parents
+    /// found via non-CSS strategies such as <c>xpath=</c>, <c>role=</c>, <c>text=</c>, or
+    /// <c>data-testid=</c> participate normally because the parent elements are resolved before
+    /// the descendant query runs.
+    /// </para>
+    /// <para>
+    /// Only CSS can be chained, with or without the <c>css=</c> prefix. A locator that has a
+    /// selector for another strategy chained into it, such as <c>text=Save</c>, throws a
+    /// <see cref="NotSupportedException"/> when it is used. To match by text under another
+    /// locator, chain a CSS selector and pass <see cref="LocatorOptions.HasText"/>.
     /// </para>
     /// <para>
     /// Pass <c>".."</c> (or <c>"../.."</c>, <c>"../../.."</c>) to walk up to an ancestor of each

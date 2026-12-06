@@ -202,7 +202,7 @@ page.GetByText("Sign in");
 page.Locator("#username");
 ```
 
-`text=Sign in` resolves exactly as `GetByText("Sign in")` does, and the quoted `text="Sign in"` as `GetByText("Sign in", exact: true)`, so moving to the method changes nothing about what is matched.
+`text=Sign in` resolves exactly as `GetByText("Sign in")` does, and the quoted `text="Sign in"` as `GetByText("Sign in", exact: true)`, so on a page or a frame, moving to the method changes nothing about what is matched. A locator chained from another locator takes CSS only and has no `GetByText`: there, replace a `text=` selector with a CSS selector and `HasText`.
 
 ---
 
