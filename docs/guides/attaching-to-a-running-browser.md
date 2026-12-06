@@ -144,7 +144,7 @@ Pass the WebSocket URL rather than an `https://` address for the same host. Give
 
 With adoption off the run starts with no contexts and works in one of its own, and disposing that context removes what the run added and nothing else. Leave adoption on when taking over a tab that is already open is the point. Either way the service owns the browser: `OwnsProcess` is false and closing the connection does not end it, so end the hosted session through the service when the run is done.
 
-That URL is a credential, because whoever holds it can drive the browser. Keep it in the CI system's secret storage rather than in the workflow file, as a secret the CI system masks in its logs. Motus leaves the URL out of the protocol log, which names an endpoint by host and port only, but a connect that times out names the endpoint in its error, and a test runner prints that error.
+That URL is a credential, because whoever holds it can drive the browser. Keep it in the CI system's secret storage rather than in the workflow file, as a secret the CI system masks in its logs. `ConnectAsync` keeps the token out of what it reports: the protocol log and the errors a connect raises name an endpoint by scheme, host and port only, so a timeout reads `Did not finish connecting to wss://browser.example.com within 30s` whatever the path and query held. Masking is still what protects the URL anywhere else it is printed, such as your own logging.
 
 ### Driving a profile that is already signed in
 
@@ -171,7 +171,7 @@ The server can be started attached, so every tool call acts on a browser that is
 motus mcp --connect http://127.0.0.1:9222
 ```
 
-Or an agent can attach at any point with the `browser_attach` tool, which is the option to reach for when the endpoint is not known at the time the MCP client is configured. `browser_status` reports which browser is being driven, whether it was started by the server, and how many contexts and tabs are open. It reports the endpoint as it was given, and `--connect` puts the endpoint on the server's command line, so a URL that carries an access token is not private here.
+Or an agent can attach at any point with the `browser_attach` tool, which is the option to reach for when the endpoint is not known at the time the MCP client is configured. `browser_status` reports which browser is being driven, whether it was started by the server, and how many contexts and tabs are open. It reports the endpoint as it was given, and the endpoint appears whole in three more places: on the server's command line with `--connect`, in the MCP client's configuration file that usually holds that command line, and in the line the server logs to stderr when it connects. A URL that carries an access token is not private here.
 
 Both tools appear only when the server was started with `--allow-attach`, or with `--connect`, which implies it:
 

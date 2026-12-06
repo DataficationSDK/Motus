@@ -70,7 +70,8 @@ internal sealed class CdpEndpointPoller
                 // Something is listening and willing to answer, but it is not a browser offering
                 // CDP, which is worth saying rather than waiting out in silence.
                 LastAttemptError = new InvalidOperationException(
-                    $"{url} answered without a webSocketDebuggerUrl.");
+                    $"{EndpointDescription.Describe(httpEndpoint)}/json/version "
+                    + "answered without a webSocketDebuggerUrl.");
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
@@ -84,6 +85,6 @@ internal sealed class CdpEndpointPoller
         throw new MotusTimeoutException(
             timeoutDuration: timeout,
             message: $"Browser did not provide a CDP endpoint within {timeout.TotalSeconds}s "
-                     + $"at {httpEndpoint}.{Describe()}");
+                     + $"at {EndpointDescription.Describe(httpEndpoint)}.{Describe()}");
     }
 }
