@@ -43,7 +43,7 @@ foreach (IBrowserContext context in browser.Contexts)
 }
 ```
 
-Either form of endpoint works. The HTTP debugging endpoint is the one you already know because you chose the port; the CDP WebSocket URL is accepted directly when you have it.
+Either form of endpoint works. The HTTP debugging endpoint is the one you already know because you chose the port; the CDP WebSocket URL is accepted directly when you have it, as `ws://` or as `wss://`, which is the form [a hosted browser](#a-hosted-browser) gives you.
 
 ```csharp
 await MotusLauncher.ConnectAsync("http://127.0.0.1:9222");                       // HTTP endpoint
@@ -124,6 +124,28 @@ await using IBrowser browser = await MotusLauncher.ConnectAsync(endpoint);
 
 Publish the port to loopback on the host only. A debugging port reachable from the CI network is reachable by every other job on it.
 
+### A hosted browser
+
+A browser run by a hosting service is the same pattern with the browser on somebody else's machine. The service gives you a WebSocket URL for the browser, usually `wss://` with an access token in its path or query, and that URL is what `ConnectAsync` takes, exactly as it was issued.
+
+```csharp
+string endpoint = Environment.GetEnvironmentVariable("BROWSER_ENDPOINT")
+    ?? throw new InvalidOperationException("Set BROWSER_ENDPOINT to the browser's WebSocket URL.");
+
+await using IBrowser browser = await MotusLauncher.ConnectAsync(endpoint, new ConnectOptions
+{
+    AdoptExistingTargets = false,
+});
+await using IBrowserContext context = await browser.NewContextAsync();
+IPage page = await context.NewPageAsync();
+```
+
+Pass the WebSocket URL rather than an `https://` address for the same host. Given an HTTP endpoint, Motus asks that host for `/json/version` to learn the WebSocket URL, and a path or a token on the address you supplied is not sent with that request.
+
+With adoption off the run starts with no contexts and works in one of its own, and disposing that context removes what the run added and nothing else. Leave adoption on when taking over a tab that is already open is the point. Either way the service owns the browser: `OwnsProcess` is false and closing the connection does not end it, so end the hosted session through the service when the run is done.
+
+That URL is a credential, because whoever holds it can drive the browser. Keep it in the CI system's secret storage rather than in the workflow file, as a secret the CI system masks in its logs. `ConnectAsync` keeps the token out of what it reports: the protocol log and the errors a connect raises name an endpoint by scheme, host and port only, so a timeout reads `Did not finish connecting to wss://browser.example.com within 30s` whatever the path and query held. Masking is still what protects the URL anywhere else it is printed, such as your own logging.
+
 ### Driving a profile that is already signed in
 
 Sign in by hand once, in a browser started with a debugging port and a persistent `--user-data-dir`, then attach for every subsequent run. The tests never handle credentials, and flows that resist automation entirely, such as a hardware second factor, are performed once by a person rather than reproduced in code.
@@ -149,7 +171,7 @@ The server can be started attached, so every tool call acts on a browser that is
 motus mcp --connect http://127.0.0.1:9222
 ```
 
-Or an agent can attach at any point with the `browser_attach` tool, which is the option to reach for when the endpoint is not known at the time the MCP client is configured. `browser_status` reports which browser is being driven, whether it was started by the server, and how many contexts and tabs are open.
+Or an agent can attach at any point with the `browser_attach` tool, which is the option to reach for when the endpoint is not known at the time the MCP client is configured. `browser_status` reports which browser is being driven, whether it was started by the server, and how many contexts and tabs are open. It reports the endpoint as it was given, and the endpoint appears whole in three more places: on the server's command line with `--connect`, in the MCP client's configuration file that usually holds that command line, and in the line the server logs to stderr when it connects. A URL that carries an access token is not private here.
 
 Both tools appear only when the server was started with `--allow-attach`, or with `--connect`, which implies it:
 

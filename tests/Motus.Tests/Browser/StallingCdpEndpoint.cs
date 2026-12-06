@@ -31,6 +31,12 @@ internal sealed class StallingCdpEndpoint : IDisposable
     /// <summary>The HTTP debugging endpoint to point a connection at.</summary>
     internal string HttpEndpoint { get; }
 
+    /// <summary>
+    /// The socket side's scheme, host and port, with no path, for pointing a connection straight
+    /// at the WebSocket with whatever path and query a test chooses.
+    /// </summary>
+    internal string WebSocketOrigin { get; }
+
     /// <param name="completeHandshake">
     /// When true the WebSocket opens and then answers no command. When false the upgrade request
     /// is accepted at the TCP level and never answered.
@@ -39,14 +45,19 @@ internal sealed class StallingCdpEndpoint : IDisposable
     /// When false the HTTP side answers every request, but as something other than a browser: a
     /// JSON body with no WebSocket URL in it, so discovery never gets past the endpoint.
     /// </param>
-    internal StallingCdpEndpoint(bool completeHandshake, bool offersWebSocketUrl = true)
+    /// <param name="webSocketPath">
+    /// The path and query of the WebSocket URL the HTTP side offers. The socket side accepts any.
+    /// </param>
+    internal StallingCdpEndpoint(
+        bool completeHandshake, bool offersWebSocketUrl = true, string webSocketPath = "/devtools/browser/stalled")
     {
         _completeHandshake = completeHandshake;
         _offersWebSocketUrl = offersWebSocketUrl;
 
         _socket = new TcpListener(IPAddress.Loopback, 0);
         _socket.Start();
-        _webSocketUrl = $"ws://127.0.0.1:{((IPEndPoint)_socket.LocalEndpoint).Port}/devtools/browser/stalled";
+        WebSocketOrigin = $"ws://127.0.0.1:{((IPEndPoint)_socket.LocalEndpoint).Port}";
+        _webSocketUrl = WebSocketOrigin + webSocketPath;
 
         HttpEndpoint = $"http://127.0.0.1:{AllocateFreePort()}";
         _http.Prefixes.Add(HttpEndpoint + "/");

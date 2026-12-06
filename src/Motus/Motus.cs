@@ -254,6 +254,13 @@ public static class MotusLauncher
         options ??= new ConnectOptions();
         var logOptions = ProtocolLogSettings.Resolve(options.ProtocolLog, Environment.GetEnvironmentVariable);
 
+        if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var endpointUri))
+            throw new ArgumentException(EndpointDescription.DescribeInvalid(endpoint), nameof(endpoint));
+
+        // The errors below name the endpoint without its path, query or user info, which is where
+        // a token that lets anyone drive the browser is carried.
+        var described = EndpointDescription.Describe(endpointUri);
+
         var timeout = TimeSpan.FromMilliseconds(options.Timeout);
 
         // Connecting is bounded end to end. Neither the WebSocket handshake nor target adoption
@@ -273,7 +280,7 @@ public static class MotusLauncher
         Uri wsEndpoint;
         try
         {
-            wsEndpoint = await ResolveWebSocketEndpointAsync(endpoint, timeout, poller, readyCts.Token)
+            wsEndpoint = await ResolveWebSocketEndpointAsync(endpointUri, timeout, poller, readyCts.Token)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is MotusTimeoutException
@@ -281,7 +288,7 @@ public static class MotusLauncher
         {
             throw new MotusTimeoutException(
                 timeoutDuration: timeout,
-                message: $"Did not finish connecting to {endpoint} within {timeout.TotalSeconds}s. "
+                message: $"Did not finish connecting to {described} within {timeout.TotalSeconds}s. "
                          + $"Its debugging endpoint never answered with a WebSocket URL.{poller.Describe()}");
         }
 
@@ -299,8 +306,11 @@ public static class MotusLauncher
             await transport.DisposeAsync().ConfigureAwait(false);
             throw new MotusTimeoutException(
                 timeoutDuration: timeout,
-                message: $"Did not finish connecting to {endpoint} within {timeout.TotalSeconds}s. "
-                         + $"It named {wsEndpoint}, and that WebSocket never finished opening.");
+                message: $"Did not finish connecting to {described} within {timeout.TotalSeconds}s. "
+                         + (endpointUri.Scheme is "ws" or "wss"
+                             ? "The WebSocket never finished opening."
+                             : $"It named {EndpointDescription.Describe(wsEndpoint)}, and that WebSocket "
+                               + "never finished opening."));
         }
         catch
         {
@@ -323,7 +333,7 @@ public static class MotusLauncher
             await browser.DisposeAsync().ConfigureAwait(false);
             throw new MotusTimeoutException(
                 timeoutDuration: timeout,
-                message: $"Did not finish connecting to {endpoint} within {timeout.TotalSeconds}s. "
+                message: $"Did not finish connecting to {described} within {timeout.TotalSeconds}s. "
                          + "The WebSocket opened, and the browser did not finish reporting its "
                          + "version and taking over the tabs already open.");
         }
@@ -352,22 +362,16 @@ public static class MotusLauncher
     /// chose the port already knows.
     /// </summary>
     private static async Task<Uri> ResolveWebSocketEndpointAsync(
-        string endpoint, TimeSpan timeout, CdpEndpointPoller poller, CancellationToken ct)
+        Uri endpoint, TimeSpan timeout, CdpEndpointPoller poller, CancellationToken ct)
     {
-        if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri))
-            throw new ArgumentException(
-                $"'{endpoint}' is not a valid browser endpoint. Expected a CDP WebSocket URL "
-                + "or an HTTP debugging endpoint such as http://127.0.0.1:9222.",
-                nameof(endpoint));
+        if (endpoint.Scheme is "ws" or "wss")
+            return endpoint;
 
-        if (uri.Scheme is "ws" or "wss")
-            return uri;
-
-        if (uri.Scheme is "http" or "https")
-            return await poller.WaitForEndpointAsync(uri, timeout, ct).ConfigureAwait(false);
+        if (endpoint.Scheme is "http" or "https")
+            return await poller.WaitForEndpointAsync(endpoint, timeout, ct).ConfigureAwait(false);
 
         throw new ArgumentException(
-            $"Browser endpoint scheme '{uri.Scheme}' is not supported. Expected ws, wss, http, or https.",
+            $"Browser endpoint scheme '{endpoint.Scheme}' is not supported. Expected ws, wss, http, or https.",
             nameof(endpoint));
     }
 
