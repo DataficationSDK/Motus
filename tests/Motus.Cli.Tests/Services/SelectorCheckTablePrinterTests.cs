@@ -49,6 +49,27 @@ public class SelectorCheckTablePrinterTests
     }
 
     [TestMethod]
+    public void Print_CallWithLaterArguments_ShowsThem()
+    {
+        var writer = new StringWriter();
+        SelectorCheckTablePrinter.Print(
+            new[]
+            {
+                Make(SelectorCheckStatus.Healthy, selector: "button", method: "GetByRole", matches: 1)
+                    with { Arguments = "name: \"Save\"" },
+                Make(SelectorCheckStatus.Healthy, selector: "li", matches: 1)
+                    with { Arguments = "new() { HasText = \"A\" }" },
+                Make(SelectorCheckStatus.Healthy, selector: "button", method: "GetByRole", matches: 1),
+            },
+            writer, useColor: false);
+
+        var output = writer.ToString();
+        StringAssert.Contains(output, "GetByRole(button, name: \"Save\")");
+        StringAssert.Contains(output, "Locator(li, new() { HasText = \"A\" })");
+        StringAssert.Contains(output, "GetByRole(button) ");
+    }
+
+    [TestMethod]
     public void Print_BrokenWithSuggestion_EmitsSuggestionLine()
     {
         var writer = new StringWriter();

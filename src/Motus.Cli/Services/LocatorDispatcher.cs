@@ -14,18 +14,36 @@ internal static class LocatorDispatcher
         ArgumentNullException.ThrowIfNull(page);
         ArgumentNullException.ThrowIfNull(selector);
 
+        // Pass the later arguments too: without them the locator is broader than the one the
+        // test runs, and its match count says nothing about whether the test will find its element.
         var arg = selector.Selector;
+        var exact = selector.Exact;
         return selector.LocatorMethod switch
         {
-            "GetByRole"        => page.GetByRole(NormalizeRole(arg)),
-            "GetByText"        => page.GetByText(arg),
-            "GetByLabel"       => page.GetByLabel(arg),
-            "GetByPlaceholder" => page.GetByPlaceholder(arg),
+            "GetByRole"        => page.GetByRole(NormalizeRole(arg), selector.Name),
+            "GetByText"        => page.GetByText(arg, exact),
+            "GetByLabel"       => page.GetByLabel(arg, exact),
+            "GetByPlaceholder" => page.GetByPlaceholder(arg, exact),
             "GetByTestId"      => page.GetByTestId(arg),
-            "GetByTitle"       => page.GetByTitle(arg),
-            "GetByAltText"     => page.GetByAltText(arg),
-            _                  => page.Locator(arg),
+            "GetByTitle"       => page.GetByTitle(arg, exact),
+            "GetByAltText"     => page.GetByAltText(arg, exact),
+            _                  => page.Locator(arg, selector.Options),
         };
+    }
+
+    // The call with only its first argument, for a call whose later arguments cannot all be read.
+    // A Locator call is built with the given shadow-piercing setting, since an options object
+    // that cannot be read may set it either way.
+    internal static ILocator DispatchWithoutLaterArguments(IPage page, ParsedSelector selector, bool pierceShadow)
+    {
+        ArgumentNullException.ThrowIfNull(selector);
+
+        return Dispatch(page, selector with
+        {
+            Name = null,
+            Exact = null,
+            Options = pierceShadow ? null : new LocatorOptions { PierceShadow = false },
+        });
     }
 
     // The Roslyn parser captures member-access expressions verbatim, so a
