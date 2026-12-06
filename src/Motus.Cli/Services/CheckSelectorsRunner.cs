@@ -109,7 +109,7 @@ internal sealed class CheckSelectorsRunner
                 continue;
             }
 
-            if (selector.SkipReason is not null)
+            if (selector.SkipReason is not null && !selector.CheckWithoutLaterArguments)
             {
                 results.Add(ToSkipped(selector, pageUrl: "", note: selector.SkipReason));
                 continue;
@@ -208,6 +208,9 @@ internal sealed class CheckSelectorsRunner
     private async Task<SelectorCheckResult> CheckOneAsync(
         IPage page, ParsedSelector parsed, SelectorEntry? entry, string pageUrl, CancellationToken ct)
     {
+        if (parsed.SkipReason is not null)
+            return await CheckWithoutLaterArgumentsAsync(page, parsed, pageUrl).ConfigureAwait(false);
+
         int count;
         try
         {
@@ -254,6 +257,61 @@ internal sealed class CheckSelectorsRunner
         {
             Arguments = parsed.Arguments,
             Suggestions = suggestions,
+        };
+    }
+
+    // Checks a call whose later arguments cannot all be read by counting it with its first
+    // argument alone. The arguments left out can only narrow what the call matches, so when
+    // the call matches nothing without them it matches nothing with them, and is broken. When
+    // it matches something, the call as written may still match nothing, so it is skipped.
+    //
+    // No repair is suggested for a call found broken this way: a repair rewrites the whole call,
+    // and would drop the arguments that could not be read, such as the parameter a page-object
+    // helper passes in.
+    private static async Task<SelectorCheckResult> CheckWithoutLaterArgumentsAsync(
+        IPage page, ParsedSelector parsed, string pageUrl)
+    {
+        int count;
+        try
+        {
+            count = await LocatorDispatcher.DispatchWithoutLaterArguments(page, parsed, pierceShadow: true)
+                .CountAsync().ConfigureAwait(false);
+
+            // An options object that cannot be read may turn shadow piercing off. Text matching
+            // without piercing can find an element that it misses with piercing, when the text
+            // of a shadow root falls inside the text being matched, so a Locator call is broken
+            // only when it matches nothing either way.
+            if (count == 0 && parsed.LocatorMethod == "Locator")
+            {
+                count = await LocatorDispatcher.DispatchWithoutLaterArguments(page, parsed, pierceShadow: false)
+                    .CountAsync().ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            return new SelectorCheckResult(
+                SelectorCheckStatus.Broken,
+                parsed.Selector, parsed.LocatorMethod, parsed.SourceFile, parsed.SourceLine,
+                pageUrl, MatchCount: 0, Suggestion: null, Note: $"dispatch error: {ex.Message}")
+            {
+                Arguments = parsed.Arguments,
+            };
+        }
+
+        if (count > 0)
+        {
+            return ToSkipped(parsed, pageUrl,
+                $"{parsed.SkipReason}; without its later arguments the call matched {count}, so it cannot be checked as written");
+        }
+
+        return new SelectorCheckResult(
+            SelectorCheckStatus.Broken,
+            parsed.Selector, parsed.LocatorMethod, parsed.SourceFile, parsed.SourceLine,
+            pageUrl, MatchCount: 0, Suggestion: null,
+            Note: $"matched nothing even without its later arguments, which can only narrow it ({parsed.SkipReason}); "
+                + "no repair is suggested, since a rewrite would drop those arguments")
+        {
+            Arguments = parsed.Arguments,
         };
     }
 
@@ -394,7 +452,7 @@ internal sealed class CheckSelectorsRunner
                 continue;
             }
 
-            if (selector.SkipReason is not null)
+            if (selector.SkipReason is not null && !selector.CheckWithoutLaterArguments)
             {
                 results.Add(ToSkipped(selector, "", selector.SkipReason));
                 continue;

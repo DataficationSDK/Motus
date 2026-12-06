@@ -35,10 +35,23 @@ internal sealed record ParsedSelector(
 
     /// <summary>
     /// Why the call cannot be checked as written, when one of its later arguments is not a
-    /// value the parser can read. Checking the call without that argument would test a
-    /// broader locator than the one the test runs, so the call is reported as skipped.
+    /// value the parser can read. Checking the call without that argument tests a broader
+    /// locator than the one the test runs, so a match there says nothing about the call, and
+    /// the call is reported as skipped unless <see cref="CheckWithoutLaterArguments"/> lets
+    /// the broader locator show that it is broken.
     /// </summary>
     public string? SkipReason { get; init; }
+
+    /// <summary>
+    /// True when the argument behind <see cref="SkipReason"/> is the <c>name</c> of
+    /// <c>GetByRole</c>, the <c>exact</c> of a text method or the options of <c>Locator</c>.
+    /// None of those can make a call match an element it does not match without them, apart
+    /// from options that turn shadow piercing off, so the call is checked without its later
+    /// arguments, and a <c>Locator</c> call both with piercing and without it: when that
+    /// matches nothing, the call as written matches nothing and is broken. False for an
+    /// argument the method has no parameter for, whose effect on the call cannot be known.
+    /// </summary>
+    public bool CheckWithoutLaterArguments { get; init; }
 }
 
 /// <summary>

@@ -112,7 +112,9 @@ internal static class SelectorParser
                 {
                     warnings.Add(new SelectorParseWarning(
                         sourceFile, line,
-                        $"{selector.SkipReason}; the call was skipped."));
+                        selector.CheckWithoutLaterArguments
+                            ? $"{selector.SkipReason}; the call is checked without its later arguments, and reported broken if it then matches nothing, skipped otherwise."
+                            : $"{selector.SkipReason}; the call was skipped."));
                 }
             }
 
@@ -195,7 +197,10 @@ internal static class SelectorParser
 
     // Reads the arguments after the first: the name of GetByRole, the exact of the text
     // methods and the options of Locator. These narrow what the call matches, so one the
-    // parser cannot read makes the call skipped rather than checked as a broader locator.
+    // parser cannot read means the call cannot be checked as written. Whatever its value, it
+    // cannot widen the call, short of options that turn shadow piercing off, which the runner
+    // allows for, so the call can still be checked without it for a broken verdict. An
+    // argument the method has no parameter for could mean anything, so it allows none.
     private static ParsedSelector ReadLaterArguments(
         ParsedSelector selector,
         string[] parameters,
@@ -248,7 +253,9 @@ internal static class SelectorParser
             }
         }
 
-        return skipReason is null ? selector : selector with { SkipReason = skipReason };
+        return skipReason is null
+            ? selector
+            : selector with { SkipReason = skipReason, CheckWithoutLaterArguments = true };
     }
 
     // Reads a LocatorOptions written inline as an object initializer. HasText and PierceShadow

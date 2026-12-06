@@ -350,7 +350,14 @@ public class SelectorParserTests
         StringAssert.Contains(result.Selectors[5].SkipReason, "'HasText'");
         StringAssert.Contains(result.Selectors[7].SkipReason, "no parameter");
         Assert.AreEqual("name: label", result.Selectors[0].Arguments);
-        StringAssert.Contains(result.Warnings[0].Message, "skipped");
+
+        // A name, an exact or an options object can only narrow the call, so it is checked
+        // without them for a broken verdict. An argument with no parameter could mean anything.
+        for (var i = 0; i < 7; i++)
+            Assert.IsTrue(result.Selectors[i].CheckWithoutLaterArguments, $"line {result.Selectors[i].SourceLine}");
+        Assert.IsFalse(result.Selectors[7].CheckWithoutLaterArguments);
+        StringAssert.Contains(result.Warnings[0].Message, "reported broken if it then matches nothing");
+        StringAssert.Contains(result.Warnings[7].Message, "the call was skipped");
     }
 
     [TestMethod]

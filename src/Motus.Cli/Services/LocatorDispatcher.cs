@@ -31,6 +31,21 @@ internal static class LocatorDispatcher
         };
     }
 
+    // The call with only its first argument, for a call whose later arguments cannot all be read.
+    // A Locator call is built with the given shadow-piercing setting, since an options object
+    // that cannot be read may set it either way.
+    internal static ILocator DispatchWithoutLaterArguments(IPage page, ParsedSelector selector, bool pierceShadow)
+    {
+        ArgumentNullException.ThrowIfNull(selector);
+
+        return Dispatch(page, selector with
+        {
+            Name = null,
+            Exact = null,
+            Options = pierceShadow ? null : new LocatorOptions { PierceShadow = false },
+        });
+    }
+
     // The Roslyn parser captures member-access expressions verbatim, so a
     // call like GetByRole(AriaRole.Button) becomes the selector string
     // "AriaRole.Button". IPage.GetByRole takes a plain ARIA role string
