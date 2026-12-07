@@ -58,8 +58,13 @@ public interface IBrowser : IAsyncDisposable
     Task CloseAsync();
 
     /// <summary>
-    /// Ends this connection to the browser and leaves the browser running. Never terminates the
-    /// browser process, including one Motus started itself.
+    /// Ends this connection to the browser. A browser that was connected to keeps running. A
+    /// browser Motus launched is always closed, exactly as <see cref="CloseAsync"/> closes it,
+    /// because nothing could reach it again once the connection is gone.
     /// </summary>
+    /// <remarks>
+    /// A browser meant to outlive the program is started outside Motus and attached to with
+    /// <c>MotusLauncher.ConnectAsync</c>.
+    /// </remarks>
     Task DisconnectAsync();
 }

@@ -78,10 +78,10 @@ if (browser.OwnsProcess)
 | Call | Launched browser | Attached browser |
 |---|---|---|
 | `CloseAsync` | Closes contexts, sends `Browser.close`, ends the process | Closes contexts Motus created, then disconnects. The browser keeps running |
-| `DisconnectAsync` | Ends the connection, leaves the process running | Ends the connection |
+| `DisconnectAsync` | Closes the browser, exactly as `CloseAsync` does | Ends the connection |
 | `DisposeAsync` | Kills the process without the graceful wait | Drops the transport |
 
-`DisconnectAsync` exists so the intent is visible at the call site. On an attached browser it does the same thing `CloseAsync` does, and on a launched browser it is the way to walk away from a browser you started without ending it.
+`DisconnectAsync` exists so the intent is visible at the call site. On an attached browser it does the same thing `CloseAsync` does. A browser Motus launched is always closed, whichever of the two you call, because nothing could reach it again once the connection is gone. To keep a browser running after your program is done with it, start it yourself and attach with `ConnectAsync`, as shown above.
 
 Pages adopted from an attached browser behave the same way. Closing a context Motus adopted releases its pages from Motus and unloads plugins, but does not dispose the browser context or close the windows, because they belong to whoever was using the browser first.
 
