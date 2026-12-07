@@ -65,12 +65,24 @@ public class SelectorStrategyOrderingTests
     }
 
     [TestMethod]
-    public void Reorder_UnknownNames_Ignored()
+    public void Reorder_UnknownNames_AreRefusedByName()
     {
-        var result = SelectorStrategyOrdering.Reorder(DefaultStrategies, ["unknown", "css"]);
+        var ex = Assert.ThrowsException<ArgumentException>(
+            () => SelectorStrategyOrdering.Reorder(DefaultStrategies, ["unknown", "css", "label"]));
 
-        Assert.AreEqual("css", result[0].StrategyName);
-        Assert.AreEqual(5, result.Count);
+        StringAssert.Contains(ex.Message, "'unknown', 'label'");
+        StringAssert.Contains(ex.Message, "testid, role, text, css, xpath");
+    }
+
+    [TestMethod]
+    public void Reorder_UnknownNames_LeaveOutMotusOwnPrefixesFromTheNamesOffered()
+    {
+        IReadOnlyList<ISelectorStrategy> strategies = [.. DefaultStrategies, new FakeStrategy("_label", 0)];
+
+        var ex = Assert.ThrowsException<ArgumentException>(
+            () => SelectorStrategyOrdering.Reorder(strategies, ["label"]));
+
+        Assert.IsFalse(ex.Message.Contains("_label"), ex.Message);
     }
 
     [TestMethod]

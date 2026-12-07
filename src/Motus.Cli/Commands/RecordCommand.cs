@@ -4,19 +4,26 @@ using Motus.Abstractions;
 using Motus.Cli.Services;
 using Motus.Recorder.ActionCapture;
 using Motus.Recorder.CodeEmit;
+using Motus.Recorder.SelectorInference;
 using Motus.Selectors;
 
 namespace Motus.Cli.Commands;
 
 public static class RecordCommand
 {
+    internal const string DefaultOutputFile = "recorded-test.cs";
+    internal const string DefaultFramework = "mstest";
+
+    // The frameworks the code emitter has templates for.
+    internal static readonly string[] Frameworks = ["mstest", "xunit", "nunit"];
+
     public static Command Build()
     {
         var urlOpt = new Option<string?>("--url") { Description = "Starting URL to navigate to" };
-        var outputOpt = new Option<string>("--output") { Description = "Output file path", DefaultValueFactory = _ => "recorded-test.cs" };
-        var frameworkOpt = new Option<string>("--framework") { Description = "Test framework (mstest, xunit, nunit)", DefaultValueFactory = _ => "mstest" };
+        var outputOpt = new Option<string>("--output") { Description = "Output file path", DefaultValueFactory = _ => DefaultOutputFile };
+        var frameworkOpt = new Option<string>("--framework") { Description = "Test framework (mstest, xunit, nunit)", DefaultValueFactory = _ => DefaultFramework };
         var connectOpt = new Option<string?>("--connect") { Description = "WebSocket endpoint to connect to an existing browser" };
-        var selectorPriorityOpt = new Option<string?>("--selector-priority") { Description = "Selector priority strategy (reserved for future use)" };
+        var selectorPriorityOpt = new Option<string?>("--selector-priority") { Description = "Comma-separated selector strategy priority (e.g. data-testid,role,text,css)" };
         var classNameOpt = new Option<string>("--class-name") { Description = "Generated test class name", DefaultValueFactory = _ => "RecordedTest" };
         var methodNameOpt = new Option<string>("--method-name") { Description = "Generated test method name", DefaultValueFactory = _ => "RecordedScenario" };
         var namespaceOpt = new Option<string>("--namespace") { Description = "Generated test namespace", DefaultValueFactory = _ => "Motus.Generated" };
@@ -41,9 +48,23 @@ public static class RecordCommand
 
         cmd.SetAction(async (parseResult, ct) =>
         {
+            bool Typed(Option option) => parseResult.GetResult(option) is { Implicit: false };
+
+            // What the command line leaves out comes from the recorder section of the configuration,
+            // and the framework is checked now, before there is a recording to lose.
+            var recorderConfig = MotusConfigLoader.Config.Recorder;
+            var output = ResolveOutput(Typed(outputOpt) ? parseResult.GetValue(outputOpt) : null, recorderConfig);
+            var framework = (Typed(frameworkOpt) ? parseResult.GetValue(frameworkOpt) : null)
+                ?? recorderConfig?.Framework ?? DefaultFramework;
+            if (!Frameworks.Contains(framework, StringComparer.OrdinalIgnoreCase))
+            {
+                Console.Error.WriteLine($"Error: Unknown test framework '{framework}'. Use {string.Join(", ", Frameworks)}.");
+                return 1;
+            }
+            var selectorPriority = ParseSelectorPriority(parseResult.GetValue(selectorPriorityOpt))
+                ?? recorderConfig?.SelectorPriority;
+
             var url = parseResult.GetValue(urlOpt);
-            var output = parseResult.GetValue(outputOpt)!;
-            var framework = parseResult.GetValue(frameworkOpt)!;
             var connect = parseResult.GetValue(connectOpt);
             var className = parseResult.GetValue(classNameOpt)!;
             var methodName = parseResult.GetValue(methodNameOpt)!;
@@ -74,8 +95,18 @@ public static class RecordCommand
                 {
                     Viewport = new ViewportSize(width, height),
                 });
-                var engine = new ActionCaptureEngine();
-                await engine.StartAsync(page, ct);
+                var engine = new ActionCaptureEngine(
+                    inferenceOptions: new SelectorInferenceOptions { SelectorPriority = selectorPriority });
+                try
+                {
+                    await engine.StartAsync(page, ct);
+                }
+                catch (ArgumentException ex)
+                {
+                    // A selector priority that names a strategy there is not.
+                    Console.Error.WriteLine($"Error: {ex.Message}");
+                    return 1;
+                }
 
                 if (url is not null)
                 {
@@ -99,6 +130,8 @@ public static class RecordCommand
 
                 var emitter = new CodeEmitter();
                 var emitResult = emitter.EmitWithMetadata(engine.CapturedActions, emitOptions);
+                if (Path.GetDirectoryName(output) is { Length: > 0 } outputDirectory)
+                    Directory.CreateDirectory(outputDirectory);
                 await File.WriteAllTextAsync(output, emitResult.Source, ct);
                 Console.WriteLine($"Test code saved to {output}");
 
@@ -111,10 +144,25 @@ public static class RecordCommand
             {
                 await browser.CloseAsync();
             }
+
+            return 0;
         });
 
         return cmd;
     }
+
+    /// <summary>
+    /// The file to write: the one named on the command line, or the default file name in the
+    /// configured output directory, or the default file name in the current directory.
+    /// </summary>
+    internal static string ResolveOutput(string? typed, MotusRecorderConfig? config)
+        => typed
+            ?? (config?.Output is { Length: > 0 } directory ? Path.Combine(directory, DefaultOutputFile) : DefaultOutputFile);
+
+    internal static IReadOnlyList<string>? ParseSelectorPriority(string? spec)
+        => string.IsNullOrWhiteSpace(spec)
+            ? null
+            : spec.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     private static async Task<SelectorManifest> BuildManifestAsync(
         IPage page, string sourceFile, IReadOnlyList<EmittedLocator> locators, CancellationToken ct)

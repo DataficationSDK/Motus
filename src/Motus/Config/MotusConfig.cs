@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Motus;
 
@@ -30,8 +31,7 @@ internal sealed record MotusViewportConfig(
     int? Height = null);
 
 internal sealed record MotusLocatorConfig(
-    int? Timeout = null,
-    string[]? SelectorPriority = null);
+    int? Timeout = null);
 
 internal sealed record MotusReporterConfig(
     string[]? Default = null,
@@ -109,7 +109,33 @@ internal static class MotusConfigLoader
 {
     private static readonly Lazy<MotusRootConfig> _config = new(Load);
 
-    internal static MotusRootConfig Config => _config.Value;
+    // A configuration that stands in for the loaded one, for the code that set it and whatever that
+    // code awaits. It is scoped to the flow rather than the process because the loaded configuration
+    // is shared by everything else running at the same time.
+    private static readonly AsyncLocal<MotusRootConfig?> _scoped = new();
+
+    // Editors look for a file's JSON schema under this key, so a file may carry it without it being
+    // a setting.
+    private const string SchemaKey = "$schema";
+
+    private static readonly JsonDocumentOptions DocumentOptions = new()
+    {
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
+
+    internal static MotusRootConfig Config => _scoped.Value ?? _config.Value;
+
+    /// <summary>
+    /// Makes <paramref name="config"/> the configuration the calling code, and anything it awaits,
+    /// reads through <see cref="Config"/>, until the result is disposed.
+    /// </summary>
+    internal static IDisposable Use(MotusRootConfig config)
+    {
+        var previous = _scoped.Value;
+        _scoped.Value = config;
+        return new ScopedConfig(previous);
+    }
 
     internal static MotusRootConfig LoadFrom(string? json, Func<string, string?>? envReader = null)
     {
@@ -118,31 +144,88 @@ internal static class MotusConfigLoader
     }
 
     private static MotusRootConfig Load()
+        => LoadFile(FindFile(), Environment.GetEnvironmentVariable, message => Console.Error.WriteLine(message));
+
+    /// <summary>
+    /// Reads the file at <paramref name="path"/>, when there is one, and lays the environment over
+    /// it. Loading never fails: a file that cannot be read or parsed is reported through
+    /// <paramref name="warn"/> and left out, and the environment still applies, so that one stray
+    /// character in a committed file does not also take away the overrides a build sets. Keys the
+    /// file has that no setting matches are reported the same way.
+    /// </summary>
+    internal static MotusRootConfig LoadFile(string? path, Func<string, string?> envReader, Action<string> warn)
     {
-        try
+        var config = new MotusRootConfig();
+        if (path is not null)
         {
-            var json = LoadJsonFromFile();
-            var config = DeserializeJson(json);
-            return ApplyEnvironmentVariables(config, Environment.GetEnvironmentVariable);
+            try
+            {
+                var json = File.ReadAllText(path);
+                config = DeserializeJson(json);
+                foreach (var key in FindUnknownKeys(json))
+                    warn($"Motus: {path} has a key '{key}' that is not a setting, so it has no effect.");
+            }
+            catch (Exception ex)
+            {
+                config = new MotusRootConfig();
+                warn($"Motus: {path} could not be read and is ignored; settings from the environment still apply. {ex.Message}");
+            }
         }
-        catch
-        {
-            // Config loading must never fail; return defaults
-            return new MotusRootConfig();
-        }
+
+        return ApplyEnvironmentVariables(config, envReader);
     }
 
-    private static string? LoadJsonFromFile()
+    private static string? FindFile()
     {
         var dir = Environment.CurrentDirectory;
         while (dir is not null)
         {
             var configPath = Path.Combine(dir, "motus.config.json");
             if (File.Exists(configPath))
-                return File.ReadAllText(configPath);
+                return configPath;
             dir = Path.GetDirectoryName(dir);
         }
         return null;
+    }
+
+    /// <summary>
+    /// The keys in <paramref name="json"/> that no setting matches, each as its path from the root,
+    /// such as <c>launch.headles</c>. Matching is by the same rules the file is read with.
+    /// </summary>
+    internal static IReadOnlyList<string> FindUnknownKeys(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return [];
+
+        var unknown = new List<string>();
+        using var document = JsonDocument.Parse(json, DocumentOptions);
+        CollectUnknownKeys(document.RootElement, MotusConfigJsonContext.Default.MotusRootConfig, prefix: null, unknown);
+        return unknown;
+    }
+
+    private static void CollectUnknownKeys(JsonElement element, JsonTypeInfo typeInfo, string? prefix, List<string> unknown)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+            return;
+
+        foreach (var property in element.EnumerateObject())
+        {
+            if (prefix is null && property.NameEquals(SchemaKey))
+                continue;
+
+            var path = prefix is null ? property.Name : $"{prefix}.{property.Name}";
+            var setting = typeInfo.Properties.FirstOrDefault(
+                p => string.Equals(p.Name, property.Name, StringComparison.OrdinalIgnoreCase));
+
+            if (setting is null)
+            {
+                unknown.Add(path);
+                continue;
+            }
+
+            if (MotusConfigJsonContext.Default.GetTypeInfo(setting.PropertyType) is { Kind: JsonTypeInfoKind.Object } section)
+                CollectUnknownKeys(property.Value, section, path, unknown);
+        }
     }
 
     private static MotusRootConfig DeserializeJson(string? json)
@@ -343,5 +426,10 @@ internal static class MotusConfigLoader
             return true;
         result = default;
         return false;
+    }
+
+    private sealed class ScopedConfig(MotusRootConfig? previous) : IDisposable
+    {
+        public void Dispose() => _scoped.Value = previous;
     }
 }

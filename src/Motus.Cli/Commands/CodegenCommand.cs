@@ -33,7 +33,7 @@ public static class CodegenCommand
 
         var selectorPriorityOpt = new Option<string?>("--selector-priority")
         {
-            Description = "Comma-separated selector strategy priority (e.g. testid,role,text,css)"
+            Description = "Comma-separated selector strategy priority (e.g. data-testid,role,text,css)"
         };
 
         var timeoutOpt = new Option<double>("--timeout")
@@ -85,7 +85,9 @@ public static class CodegenCommand
             var connect = parseResult.GetValue(connectOpt);
             var headed = parseResult.GetValue(headedOpt);
 
-            IReadOnlyList<string>? selectorPriority = null;
+            // Without the option the recorder section of the configuration decides, as it does for
+            // motus record.
+            IReadOnlyList<string>? selectorPriority = MotusConfigLoader.Config.Recorder?.SelectorPriority;
             if (!string.IsNullOrWhiteSpace(selectorPriorityRaw))
             {
                 selectorPriority = selectorPriorityRaw
@@ -96,7 +98,7 @@ public static class CodegenCommand
             if (urls.Length == 0 && connect is null && !headed)
             {
                 Console.Error.WriteLine("Error: Provide at least one URL, use --connect, or use --headed.");
-                return;
+                return 1;
             }
 
             Directory.CreateDirectory(outputDir);
@@ -155,7 +157,7 @@ public static class CodegenCommand
                     if (page is null)
                     {
                         Console.Error.WriteLine("Error: No open pages found in the connected browser.");
-                        return;
+                        return 1;
                     }
 
                     await AnalyzePageAsync(page, page.Url, analysisOptions, emitter, ns, outputDir, ct);
@@ -184,11 +186,20 @@ public static class CodegenCommand
                     }
                 }
             }
+            catch (ArgumentException ex)
+            {
+                // A selector priority that names a strategy there is not, found once the page's
+                // strategies are known.
+                Console.Error.WriteLine($"Error: {ex.Message}");
+                return 1;
+            }
             finally
             {
                 if (!isConnected)
                     await browser.CloseAsync();
             }
+
+            return 0;
         });
 
         return cmd;

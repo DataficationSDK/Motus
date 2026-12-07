@@ -48,6 +48,16 @@ public class ReporterFactoryTests
     }
 
     [TestMethod]
+    [DataRow("html")]
+    [DataRow("junit")]
+    [DataRow("trx")]
+    public void FileFormatWithoutAPath_SaysAPathIsNeeded(string spec)
+    {
+        var ex = Assert.ThrowsException<ArgumentException>(() => ReporterFactory.Create([spec]));
+        Assert.AreEqual($"Reporter '{spec}' needs a path, as in {spec}:<path>.", ex.Message);
+    }
+
+    [TestMethod]
     public void UnknownFormatWithPath_ThrowsArgumentException()
     {
         Assert.ThrowsException<ArgumentException>(() =>

@@ -171,7 +171,23 @@ public static class RunCommand
                 ? Environment.ProcessorCount
                 : int.Parse(workersSpec);
 
-            var reporters = new List<Motus.Abstractions.IReporter> { ReporterFactory.Create(reporterSpecs) };
+            // --reporter wins; without it the configuration's reporter section chooses. A spec that
+            // names no reporter, from either place, ends the run before any test starts.
+            Motus.Abstractions.IReporter selectedReporter;
+            try
+            {
+                selectedReporter = ReporterFactory.Create(ReporterSelection.Resolve(
+                    parseResult.GetResult(reporterOpt) is { Implicit: false } ? reporterSpecs : null,
+                    Motus.MotusConfigLoader.Config.Reporter,
+                    Environment.GetEnvironmentVariable));
+            }
+            catch (ArgumentException ex)
+            {
+                Console.Error.WriteLine($"Error: {ex.Message}");
+                return 1;
+            }
+
+            var reporters = new List<Motus.Abstractions.IReporter> { selectedReporter };
             if (flakyHistoryPath is not null)
                 reporters.Add(new FlakeHistoryReporter(flakyHistoryPath));
             var reporter = reporters.Count == 1 ? reporters[0] : new CompositeReporter(reporters);

@@ -15,7 +15,7 @@ public class MotusConfigTests
             "motus": "1.0",
             "launch": { "headless": false, "channel": "chrome", "slowMo": 50, "timeout": 10000 },
             "context": { "locale": "en-US", "colorScheme": "dark", "recordVideo": true, "ignoreHTTPSErrors": true, "viewport": { "width": 1280, "height": 720 } },
-            "locator": { "timeout": 5000, "selectorPriority": ["data-testid", "role"] },
+            "locator": { "timeout": 5000 },
             "reporter": { "default": ["html"], "ci": ["junit"] },
             "assertions": { "timeout": 15000 },
             "recorder": { "output": "./recordings", "framework": "mstest", "selectorPriority": ["data-testid"] },
@@ -40,7 +40,6 @@ public class MotusConfigTests
         Assert.AreEqual(720, config.Context.Viewport.Height);
 
         Assert.AreEqual(5000, config.Locator!.Timeout);
-        CollectionAssert.AreEqual(new[] { "data-testid", "role" }, config.Locator.SelectorPriority);
 
         CollectionAssert.AreEqual(new[] { "html" }, config.Reporter!.Default);
         CollectionAssert.AreEqual(new[] { "junit" }, config.Reporter.Ci);

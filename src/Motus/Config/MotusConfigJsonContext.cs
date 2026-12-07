@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Motus;
@@ -20,8 +21,13 @@ namespace Motus;
 [JsonSerializable(typeof(MotusFlakyConfig))]
 [JsonSerializable(typeof(MotusShardConfig))]
 [JsonSerializable(typeof(MotusMcpConfig))]
+// The file is written by hand, so it is read the way people write it: with comments, a trailing
+// comma, and names in whatever case the writer chose.
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
-    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    PropertyNameCaseInsensitive = true,
+    ReadCommentHandling = JsonCommentHandling.Skip,
+    AllowTrailingCommas = true)]
 [ExcludeFromCodeCoverage]
 internal sealed partial class MotusConfigJsonContext : JsonSerializerContext;

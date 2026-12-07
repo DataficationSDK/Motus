@@ -24,13 +24,15 @@ Motus ships two CLI commands that eliminate the need to write browser test boile
 | `--output` | `recorded-test.cs` | Output file path for the generated test code |
 | `--framework` | `mstest` | Test framework (`mstest`, `xunit`, `nunit`) |
 | `--connect` | _(none)_ | WebSocket endpoint of an existing browser (e.g. `ws://localhost:9222`) |
-| `--selector-priority` | _(none)_ | Selector priority strategy (reserved for future use) |
+| `--selector-priority` | _(none)_ | Comma-separated strategy order, e.g. `data-testid,role,text,css`. A name that matches no strategy stops the recording before it starts. |
 | `--class-name` | `RecordedTest` | Name of the generated test class |
 | `--method-name` | `RecordedScenario` | Name of the generated test method |
 | `--namespace` | `Motus.Generated` | Namespace for the generated file |
 | `--preserve-timing` | `false` | Emit `Task.Delay` calls between actions matching the original timing gaps (gaps shorter than 250 ms are omitted) |
 | `--width` | `1024` | Viewport width in pixels |
 | `--height` | `768` | Viewport height in pixels |
+
+Without `--output`, `--framework` or `--selector-priority`, the values come from the `recorder` section of `motus.config.json`: `recorder.output` names the directory `recorded-test.cs` is written to. An unknown framework, from either place, stops the command before the browser opens.
 
 When `--connect` is not provided, the command always launches a headed browser regardless of any other flags. There is no `--headless` option for `motus record`.
 
@@ -93,7 +95,7 @@ A selector can also differ while the element reads exactly as it did, because so
 
 In every other case where either condition fails, the strategy is skipped and the next one is tried. Strategies registered by a plugin build their selectors in .NET rather than in the page, so they still read the element as it is at inference.
 
-The default strategy order can be overridden at the `PageAnalysisOptions` level; the `--selector-priority` flag in the CLI is reserved for a future release.
+The default strategy order can be overridden with `--selector-priority`, with `recorder.selectorPriority` in `motus.config.json`, or in code with `SelectorInferenceOptions.SelectorPriority` for a recording and `PageAnalysisOptions.SelectorPriority` for code generation.
 
 ---
 
@@ -124,6 +126,8 @@ The default strategy order can be overridden at the `PageAnalysisOptions` level;
 | `--scope` | _(none)_ | CSS selector to limit element discovery to a container, e.g. `"#login-form"` or `".modal-dialog"` |
 
 At least one of: a URL argument, `--connect`, or `--headed` must be provided.
+
+Without `--selector-priority`, the order comes from `recorder.selectorPriority` in `motus.config.json`. A name that matches no strategy stops the command with an error.
 
 When `--headed` is used without URLs, the CLI opens a blank page and waits for you to navigate before prompting for analysis. When `--headed` is combined with URLs, it navigates to each URL and pauses for interaction before analyzing.
 

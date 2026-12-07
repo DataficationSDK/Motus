@@ -93,6 +93,33 @@ public class ActionTimeoutIntegrationTests
         await AssertTimesOutAfterAsync(400, () => locator.ClickAsync(400));
     }
 
+    [TestMethod]
+    public async Task ClickAsync_ReportsTheConfiguredLocatorTimeout()
+    {
+        using var _ = MotusConfigLoader.Use(new MotusRootConfig(Locator: new MotusLocatorConfig(Timeout: 500)));
+        var locator = _page!.Locator("#missing");
+
+        await AssertTimesOutAfterAsync(500, () => locator.ClickAsync());
+    }
+
+    [TestMethod]
+    public async Task ClickAsync_AChainedLocatorKeepsTheConfiguredTimeout()
+    {
+        using var _ = MotusConfigLoader.Use(new MotusRootConfig(Locator: new MotusLocatorConfig(Timeout: 500)));
+        var locator = _page!.Locator("body").Locator("#missing");
+
+        await AssertTimesOutAfterAsync(500, () => locator.ClickAsync());
+    }
+
+    [TestMethod]
+    public async Task ClickAsync_TheLocatorAndCallTimeoutsWinOverTheConfiguredOne()
+    {
+        using var _ = MotusConfigLoader.Use(new MotusRootConfig(Locator: new MotusLocatorConfig(Timeout: 20_000)));
+
+        await AssertTimesOutAfterAsync(400, () => _page!.Locator("#missing", new LocatorOptions { Timeout = 400 }).ClickAsync());
+        await AssertTimesOutAfterAsync(450, () => _page!.Locator("#missing").ClickAsync(450));
+    }
+
     // The two tests that name a check wait longer than the rest. The check is known once one pass
     // over the element has finished, and a pass is a handful of round trips to the browser, so the
     // timeout only has to outlast the first of them on a runner that is busy with other suites.
