@@ -28,7 +28,7 @@ internal sealed class Locator : ILocator
 
     // Built on first use: the in-page function that runs the steps after any leading index, which
     // stays the same for every resolve of this locator.
-    private string? _stepsFunction;
+    private StepsProgram? _stepsProgram;
 
     internal Locator(Page page, string selector, LocatorOptions? options = null)
     {
@@ -38,12 +38,14 @@ internal sealed class Locator : ILocator
         _basePierceShadow = options?.PierceShadow ?? true;
         _pierceShadow = _basePierceShadow;
         _steps = FilterStep.From(options) is { } filter ? [filter] : [];
+        ThrowIfFilterLooksElsewhere(_steps, resolving: false);
     }
 
     internal Locator(Frame frame, string selector, LocatorOptions? options = null)
         : this((Page)frame.Page, selector, options)
     {
         _frameRoot = frame;
+        ThrowIfFilterLooksElsewhere(_steps, resolving: false);
     }
 
     private Locator(Locator source, ChainStep[] steps, double? defaultTimeout, bool pierceShadow, bool basePierceShadow)
@@ -91,18 +93,95 @@ internal sealed class Locator : ILocator
         };
     }
 
-    // Keeps the matches whose text contains HasText. Has and HasNot travel with the step they were
-    // written on but take no part in resolution.
-    private sealed record FilterStep(string? HasText, ILocator? Has, ILocator? HasNot) : ChainStep
+    // Keeps the matches whose text contains HasText, that have a descendant Has matches, and that
+    // have no descendant HasNot matches. Has and HasNot are resolved under each match the way a
+    // chained Locator call is, so their own steps, an index included, count within that match.
+    private sealed record FilterStep(string? HasText, Locator? Has, Locator? HasNot) : ChainStep
     {
         public static FilterStep? From(LocatorOptions? options) =>
             options is not null && (options.HasText is not null || options.Has is not null || options.HasNot is not null)
-                ? new FilterStep(options.HasText, options.Has, options.HasNot)
+                ? new FilterStep(
+                    options.HasText,
+                    Inner(options.Has, nameof(LocatorOptions.Has)),
+                    Inner(options.HasNot, nameof(LocatorOptions.HasNot)))
                 : null;
 
-        public override string Describe() =>
-            HasText is null ? ".Filter()" : $".Filter(HasText = \"{HasText}\")";
+        // Only a locator Motus built carries a chain that can be resolved under another locator's
+        // matches.
+        private static Locator? Inner(ILocator? locator, string option) => locator switch
+        {
+            null => null,
+            Locator inner => inner,
+            _ => throw new ArgumentException(
+                $"LocatorOptions.{option} takes a locator created by Motus, but was given a {locator.GetType().FullName}.",
+                "options"),
+        };
+
+        public override string Describe()
+        {
+            var parts = new List<string>(3);
+            if (HasText is not null)
+                parts.Add($"HasText = \"{HasText}\"");
+            if (Has is not null)
+                parts.Add($"Has = {Has.ChainDescription}");
+            if (HasNot is not null)
+                parts.Add($"HasNot = {HasNot.ChainDescription}");
+            return $".Filter({string.Join(", ", parts)})";
+        }
     }
+
+    // The in-page function that runs a locator's steps, and the Has and HasNot locators whose base
+    // selector is resolved over the frame before each call, in the order the function reads them.
+    private sealed record StepsProgram(string Function, Locator[] FrameBases);
+
+    // A Has or HasNot locator is resolved under this locator's matches, so it has to come from the
+    // same page and look in the same frame. Another page, or two different frames, are known when
+    // the filter is written. A page-level locator and one built from the main frame look in the
+    // same frame, and which frame is the main one is only settled when the locator resolves, so
+    // that comparison waits until then.
+    private void ThrowIfFilterLooksElsewhere(IEnumerable<ChainStep> steps, bool resolving)
+    {
+        foreach (var step in steps)
+        {
+            if (step is not FilterStep filter)
+                continue;
+            ThrowIfLooksElsewhere(filter.Has, nameof(LocatorOptions.Has));
+            ThrowIfLooksElsewhere(filter.HasNot, nameof(LocatorOptions.HasNot));
+        }
+
+        void ThrowIfLooksElsewhere(Locator? inner, string option)
+        {
+            if (inner is null)
+                return;
+
+            if (!ReferenceEquals(inner._page, _page))
+                throw new ArgumentException(
+                    $"LocatorOptions.{option} takes a locator from the same page as the locator it filters, " +
+                    $"but {inner.ChainDescription} belongs to another page.",
+                    "options");
+
+            if (ReferenceEquals(inner._frameRoot, _frameRoot))
+                return;
+
+            if (inner._frameRoot is null || _frameRoot is null)
+            {
+                if (!resolving)
+                    return;
+                var mainFrame = _page.GetFrameForSelectors();
+                if (ReferenceEquals(inner._frameRoot ?? mainFrame, _frameRoot ?? mainFrame))
+                    return;
+            }
+
+            throw new ArgumentException(
+                $"LocatorOptions.{option} takes a locator from the same frame as the locator it filters, " +
+                $"but {inner.ChainDescription} looks in another frame.",
+                "options");
+        }
+    }
+
+    // The chain as it was written, base included, for describing a Has or HasNot locator.
+    private string ChainDescription =>
+        _steps.Length == 0 ? $"Locator(\"{_selector}\")" : DescribePrefix(_steps.Length);
 
     private Locator Append(ChainStep step, LocatorOptions? options = null) =>
         Append([step], options);
@@ -312,6 +391,7 @@ internal sealed class Locator : ILocator
     private async Task<Resolution> ResolveAsync(CancellationToken ct)
     {
         ThrowIfChainedSelectorIsNotCss();
+        ThrowIfFilterCannotResolve();
 
         var (prefix, expression) = ParsePrefix(_selector);
         var registry = _page.ContextInternal.SelectorStrategies;
@@ -363,6 +443,38 @@ internal sealed class Locator : ILocator
         }
     }
 
+    // A Has or HasNot locator resolves as part of this one, so it is held to the same rules, and to
+    // looking in this locator's frame, before anything is sent. Its own filters are held to them in
+    // turn.
+    private void ThrowIfFilterCannotResolve()
+    {
+        ThrowIfFilterLooksElsewhere(_steps, resolving: true);
+        foreach (var step in _steps)
+        {
+            if (step is not FilterStep filter)
+                continue;
+            foreach (var inner in new[] { filter.Has, filter.HasNot })
+            {
+                if (inner is null)
+                    continue;
+                inner.ThrowIfChainedSelectorIsNotCss();
+                inner.ThrowIfFilterCannotResolve();
+            }
+        }
+    }
+
+    // Resolves the base selector of a Has or HasNot locator over the whole frame, as every strategy
+    // other than CSS has to: none of them can start from an element. The in-page steps then take
+    // the matches that lie under each element as that element's starting set.
+    private async Task<IReadOnlyList<IElementHandle>> ResolveFrameBaseAsync(Locator inner, CancellationToken ct)
+    {
+        var (prefix, expression) = ParsePrefix(inner._selector);
+        if (!_page.ContextInternal.SelectorStrategies.TryGetStrategy(prefix, out var strategy))
+            throw new InvalidOperationException($"No selector strategy registered for prefix: {prefix}");
+
+        return await strategy!.ResolveAsync(expression, ResolutionFrame, inner._basePierceShadow, ct).ConfigureAwait(false);
+    }
+
     // -1 is the last match. Any other index outside the list matches nothing.
     private static IElementHandle? PickIndex(IReadOnlyList<IElementHandle> handles, int index)
     {
@@ -379,7 +491,8 @@ internal sealed class Locator : ILocator
     internal static int MaxArgumentsPerCall { get; set; } = 50_000;
 
     // Runs _steps from firstStep onward in the page, starting from the given matches, which are
-    // passed as the call's arguments.
+    // passed as the call's arguments. When a Has or HasNot base is resolved over the frame, its
+    // matches follow them, and a first argument gives the length of each list.
     //
     // A match set too large for one call is first gathered into an array in the page, a batch per
     // call, and the steps then run with that array as their receiver and the last batch as their
@@ -389,10 +502,26 @@ internal sealed class Locator : ILocator
     private async Task<Resolution> RunStepsInPageAsync(
         IReadOnlyList<IElementHandle> handles, int firstStep, CancellationToken ct)
     {
+        var program = _stepsProgram ??= BuildStepsProgram(firstStep);
+
+        var all = handles;
+        var lengths = new List<int>(1 + program.FrameBases.Length) { handles.Count };
+        if (program.FrameBases.Length > 0)
+        {
+            var combined = new List<IElementHandle>(handles);
+            foreach (var inner in program.FrameBases)
+            {
+                var matches = await ResolveFrameBaseAsync(inner, ct).ConfigureAwait(false);
+                combined.AddRange(matches);
+                lengths.Add(matches.Count);
+            }
+            all = combined;
+        }
+
         var receiver = ((ElementHandle)handles[0]).ObjectId;
         var start = 0;
 
-        if (handles.Count > MaxArgumentsPerCall)
+        if (all.Count > MaxArgumentsPerCall)
         {
             // The array is made empty and filled afterwards rather than returned full, because
             // WebDriver BiDi serializes everything a call returns.
@@ -401,17 +530,22 @@ internal sealed class Locator : ILocator
             receiver = gathered.Result.ObjectId ?? throw new MotusException(
                 $"Resolving {Description} failed in the page: no array came back to gather the matches into.");
 
-            for (; handles.Count - start > MaxArgumentsPerCall; start += MaxArgumentsPerCall)
+            for (; all.Count - start > MaxArgumentsPerCall; start += MaxArgumentsPerCall)
             {
                 await CallInPageAsync(
                     "function() { for (var i = 0; i < arguments.length; i++) this.push(arguments[i]); }",
-                    receiver, ToArguments(handles, start, MaxArgumentsPerCall), ct).ConfigureAwait(false);
+                    receiver, ToArguments(all, start, MaxArgumentsPerCall), ct).ConfigureAwait(false);
             }
         }
 
-        var result = await CallInPageAsync(
-            _stepsFunction ??= BuildStepsFunction(firstStep),
-            receiver, ToArguments(handles, start, handles.Count - start), ct).ConfigureAwait(false);
+        var arguments = ToArguments(all, start, all.Count - start);
+        if (program.FrameBases.Length > 0)
+        {
+            using var lengthsJson = JsonDocument.Parse("[" + string.Join(",", lengths) + "]");
+            arguments = [new RuntimeCallArgument(Value: lengthsJson.RootElement.Clone()), .. arguments];
+        }
+
+        var result = await CallInPageAsync(program.Function, receiver, arguments, ct).ConfigureAwait(false);
 
         if (result.Result.ObjectId is null)
             return new Resolution([], firstStep, handles.Count);
@@ -490,42 +624,18 @@ internal sealed class Locator : ILocator
     // match, with those inside shadow roots after the ones in the match's own tree when it
     // pierces. It returns the elements that remain, or, when a step leaves none, that step's
     // position and how many elements went into it, as two numbers in place of elements.
-    private string BuildStepsFunction(int firstStep)
+    //
+    // A Has or HasNot locator is a program of its own, run under each element the filter tests:
+    // its base is queried under the element when it is CSS, and otherwise taken from the matches
+    // resolved over the frame that lie under the element, inside shadow roots too when it
+    // pierces. Its steps then run in order, and the element passes when anything is left.
+    private StepsProgram BuildStepsProgram(int firstStep)
     {
         var anyPierce = false;
+        var frameBases = new List<Locator>();
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
-        {
-            writer.WriteStartArray();
-            for (var i = firstStep; i < _steps.Length; i++)
-            {
-                writer.WriteStartArray();
-                switch (_steps[i])
-                {
-                    case DescendantStep descendant:
-                        writer.WriteStringValue("query");
-                        writer.WriteStringValue(descendant.Selector);
-                        writer.WriteBooleanValue(descendant.PierceShadow);
-                        anyPierce |= descendant.PierceShadow;
-                        break;
-                    case ParentStep parent:
-                        writer.WriteStringValue("parent");
-                        writer.WriteNumberValue(parent.Levels);
-                        break;
-                    case IndexStep index:
-                        writer.WriteStringValue("index");
-                        writer.WriteNumberValue(index.Index);
-                        break;
-                    case FilterStep filter:
-                        writer.WriteStringValue("hasText");
-                        if (filter.HasText is null) writer.WriteNullValue();
-                        else writer.WriteStringValue(filter.HasText);
-                        break;
-                }
-                writer.WriteEndArray();
-            }
-            writer.WriteEndArray();
-        }
+            WriteSteps(writer, _steps, firstStep, frameBases, ref anyPierce);
 
         var program = System.Text.Encoding.UTF8.GetString(stream.ToArray());
 
@@ -545,20 +655,18 @@ internal sealed class Locator : ILocator
             """
             : "";
         var query = anyPierce
-            ? "step[2] ? queryShadow(current[i], step[1]) : current[i].querySelectorAll(step[1])"
-            : "current[i].querySelectorAll(step[1])";
+            ? "pierce ? queryShadow(root, sel) : root.querySelectorAll(sel)"
+            : "root.querySelectorAll(sel)";
 
-        return "function() {\n" + shadowHelper + "\n    var steps = " + program + ";\n" + $$"""
-                var current = Array.prototype.slice.call(arguments);
-                if (Array.isArray(this)) {
-                    current = this.concat(current);
-                    this.length = 0;
+        var function = "function() {\n" + shadowHelper + "\n    var steps = " + program + ";\n" + $$"""
+                function query(root, sel, pierce) {
+                    return {{query}};
                 }
-                for (var s = 0; s < steps.length; s++) {
-                    var step = steps[s], next = [], seen = new Set(), i, j;
+                function apply(step, current) {
+                    var next = [], seen = new Set(), i, j;
                     if (step[0] === 'query') {
                         for (i = 0; i < current.length; i++) {
-                            var found = {{query}};
+                            var found = query(current[i], step[1], step[2]);
                             for (j = 0; j < found.length; j++) {
                                 if (!seen.has(found[j])) { seen.add(found[j]); next.push(found[j]); }
                             }
@@ -572,29 +680,143 @@ internal sealed class Locator : ILocator
                     } else if (step[0] === 'index') {
                         var at = step[1] === -1 ? current.length - 1 : step[1];
                         if (at >= 0 && at < current.length) next.push(current[at]);
-                    } else if (step[1] === null) {
-                        next = current;
                     } else {
                         for (i = 0; i < current.length; i++) {
-                            if ((current[i].textContent || '').indexOf(step[1]) !== -1) next.push(current[i]);
+                            var el = current[i];
+                            if (step[1] !== null && (el.textContent || '').indexOf(step[1]) === -1) continue;
+                            if (step[2] !== null && !has(step[2], el)) continue;
+                            if (step[3] !== null && has(step[3], el)) continue;
+                            next.push(el);
                         }
                     }
+                    return next;
+                }
+                // The frame-wide matches of a base, listed under every node they lie inside, so an
+                // element's starting set is one lookup and keeps the order the matches came in.
+                var under = [];
+                function startUnder(sub, el) {
+                    var byAncestor = under[sub[1]];
+                    if (!byAncestor) {
+                        byAncestor = under[sub[1]] = new Map();
+                        var set = sets[sub[1]];
+                        for (var i = 0; i < set.length; i++) {
+                            var n = set[i];
+                            while ((n = n.parentNode || (sub[2] && n.nodeType === 11 ? n.host : null))) {
+                                var list = byAncestor.get(n);
+                                if (!list) byAncestor.set(n, list = []);
+                                list.push(set[i]);
+                            }
+                        }
+                    }
+                    return byAncestor.get(el) || [];
+                }
+                function has(sub, el) {
+                    var current = sub[0] === 'query'
+                        ? Array.prototype.slice.call(query(el, sub[1], sub[2]))
+                        : startUnder(sub, el);
+                    for (var s = 0; s < sub[3].length && current.length > 0; s++) current = apply(sub[3][s], current);
+                    return current.length > 0;
+                }
+                var counted = {{(frameBases.Count > 0 ? "true" : "false")}};
+                var all = Array.prototype.slice.call(arguments, counted ? 1 : 0);
+                if (Array.isArray(this)) {
+                    all = this.concat(all);
+                    this.length = 0;
+                }
+                var lengths = counted ? arguments[0] : [all.length];
+                var current = all.slice(0, lengths[0]), sets = [], from = lengths[0];
+                for (var k = 1; k < lengths.length; k++) {
+                    sets.push(all.slice(from, from + lengths[k]));
+                    from += lengths[k];
+                }
+                for (var s = 0; s < steps.length; s++) {
+                    var next = apply(steps[s], current);
                     if (next.length === 0) return [s, current.length];
                     current = next;
                 }
                 return current;
             }
             """;
+
+        return new StepsProgram(function, [.. frameBases]);
     }
 
-    // Says where a chain came up empty. A locator with no query or parent step reports its selector
-    // the way it always has. Otherwise the message names the part of the chain that last matched
-    // something and the step that matched nothing after it, which keeps "the parent matched
-    // nothing" apart from "the parent matched but nothing under it did", the failure a portal
-    // causes. The exception carries the base selector as its Selector in every case.
+    // Writes the steps from the given position as the in-page program reads them, each one an
+    // array that starts with its kind.
+    private static void WriteSteps(
+        Utf8JsonWriter writer, ChainStep[] steps, int firstStep, List<Locator> frameBases, ref bool anyPierce)
+    {
+        writer.WriteStartArray();
+        for (var i = firstStep; i < steps.Length; i++)
+        {
+            writer.WriteStartArray();
+            switch (steps[i])
+            {
+                case DescendantStep descendant:
+                    writer.WriteStringValue("query");
+                    writer.WriteStringValue(descendant.Selector);
+                    writer.WriteBooleanValue(descendant.PierceShadow);
+                    anyPierce |= descendant.PierceShadow;
+                    break;
+                case ParentStep parent:
+                    writer.WriteStringValue("parent");
+                    writer.WriteNumberValue(parent.Levels);
+                    break;
+                case IndexStep index:
+                    writer.WriteStringValue("index");
+                    writer.WriteNumberValue(index.Index);
+                    break;
+                case FilterStep filter:
+                    writer.WriteStringValue("filter");
+                    if (filter.HasText is null) writer.WriteNullValue();
+                    else writer.WriteStringValue(filter.HasText);
+                    WriteInner(writer, filter.Has, frameBases, ref anyPierce);
+                    WriteInner(writer, filter.HasNot, frameBases, ref anyPierce);
+                    break;
+            }
+            writer.WriteEndArray();
+        }
+        writer.WriteEndArray();
+    }
+
+    // Writes a Has or HasNot locator as where its matches start under an element, its
+    // shadow-piercing setting and its steps. A base the page cannot query under an element is
+    // added to frameBases, and its position there is where the in-page program finds its matches.
+    private static void WriteInner(Utf8JsonWriter writer, Locator? inner, List<Locator> frameBases, ref bool anyPierce)
+    {
+        if (inner is null)
+        {
+            writer.WriteNullValue();
+            return;
+        }
+
+        writer.WriteStartArray();
+        var (prefix, expression) = ParsePrefix(inner._selector);
+        if (prefix == "css")
+        {
+            writer.WriteStringValue("query");
+            writer.WriteStringValue(expression);
+            anyPierce |= inner._basePierceShadow;
+        }
+        else
+        {
+            writer.WriteStringValue("frame");
+            writer.WriteNumberValue(frameBases.Count);
+            frameBases.Add(inner);
+        }
+        writer.WriteBooleanValue(inner._basePierceShadow);
+        WriteSteps(writer, inner._steps, 0, frameBases, ref anyPierce);
+        writer.WriteEndArray();
+    }
+
+    // Says where a chain came up empty. A locator with no query, parent, Has or HasNot step
+    // reports its selector the way it always has. Otherwise the message names the part of the chain
+    // that last matched something and the step that matched nothing after it, which keeps "the
+    // parent matched nothing" apart from "the parent matched but nothing under it did", the failure
+    // a portal causes. The exception carries the base selector as its Selector in every case.
     private ElementNotFoundException BuildNotFound(Resolution resolution)
     {
-        if (!_steps.Any(s => s is DescendantStep or ParentStep))
+        if (!_steps.Any(s => s is DescendantStep or ParentStep or FilterStep { Has: not null } or FilterStep { HasNot: not null }))
             return new ElementNotFoundException(_selector, ContextUrl);
 
         var at = resolution.EmptiedAtStep;
@@ -805,6 +1027,8 @@ internal sealed class Locator : ILocator
     {
         var filter = FilterStep.From(options);
         ChainStep[] steps = filter is null ? _steps : [.. _steps, filter];
+        if (filter is not null)
+            ThrowIfFilterLooksElsewhere([filter], resolving: false);
         var timeout = options?.Timeout ?? _defaultTimeout;
 
         if (options?.PierceShadow is not bool pierce)
@@ -836,7 +1060,10 @@ internal sealed class Locator : ILocator
                 : new DescendantStep(remaining, pierce, Strategy: prefix));
         }
         if (FilterStep.From(options) is { } filter)
+        {
+            ThrowIfFilterLooksElsewhere([filter], resolving: false);
             added.Add(filter);
+        }
 
         return Append(added, options);
     }

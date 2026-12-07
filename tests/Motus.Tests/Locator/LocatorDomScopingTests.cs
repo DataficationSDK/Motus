@@ -270,7 +270,7 @@ public class LocatorDomScopingTests
 
         var program = FunctionDeclaration(Sent("Runtime.callFunctionOn")[0]);
         StringAssert.Contains(program,
-            "[[\"hasText\",\"b0\"],[\"query\",\"button\",true],[\"hasText\",\"Run\"]]", StringComparison.Ordinal);
+            "[[\"filter\",\"b0\",null,null],[\"query\",\"button\",true],[\"filter\",\"Run\",null,null]]", StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -284,7 +284,7 @@ public class LocatorDomScopingTests
         Assert.AreEqual(1, await locator.CountAsync());
         Assert.AreEqual(1, Sent("Runtime.callFunctionOn").Count,
             "The text of each match was read in a call of its own.");
-        StringAssert.Contains(FunctionDeclaration(Sent("Runtime.callFunctionOn")[0]), "[[\"hasText\",\"two\"]]", StringComparison.Ordinal);
+        StringAssert.Contains(FunctionDeclaration(Sent("Runtime.callFunctionOn")[0]), "[[\"filter\",\"two\",null,null]]", StringComparison.Ordinal);
     }
 
     [TestMethod]

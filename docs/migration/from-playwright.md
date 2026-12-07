@@ -244,7 +244,7 @@ Playwright folds every option for an action into one record; Motus takes the tim
 | `locator.First` | `locator.First` |
 | `locator.Last` | `locator.Last` |
 | `locator.Nth(index)` | `locator.Nth(index)` |
-| `locator.Filter(options)` | `locator.Filter(options)` |
+| `locator.Filter(options)` | `locator.Filter(options)` with `HasText`, `Has` and `HasNot`. A CSS `Has` or `HasNot` locator is queried under each element the way a chained `Locator` is, so it may name ancestors outside the element. Playwright's `HasNotText` and `Visible` have no Motus counterpart. |
 | `locator.Locator(selector, options)` | `locator.Locator(selector, options)` |
 
 ---
