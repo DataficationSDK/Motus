@@ -30,6 +30,19 @@ internal sealed record DiscoveredTestCase(
         => new(FullName, TestClass.FullName ?? TestClass.Name, TestMethod.Name, IsIgnored, IgnoreReason, Quarantined, Id);
 }
 
+/// <summary>The framework whose rules a test class runs by.</summary>
+internal enum TestClassKind
+{
+    /// <summary>A new instance for each test, with MSTest's <c>TestContext</c> and class hooks.</summary>
+    MSTest,
+
+    /// <summary>One instance for all the tests of the fixture, unless it asks for one per test.</summary>
+    NUnit,
+
+    /// <summary>A new instance for each test, built with its class and collection fixtures.</summary>
+    Xunit,
+}
+
 /// <summary>
 /// Finds the tests in a loaded test assembly: MSTest, NUnit and xUnit test classes and methods,
 /// expanded into one test case per data row. Runs in the test host process, for both runners.
@@ -46,6 +59,23 @@ internal static class TestCaseDiscovery
     {
         "TestMethodAttribute",
         "TestAttribute",
+        "FactAttribute",
+    };
+
+    // NUnit treats [TestFixture] as optional and xUnit has no class attribute at all, so a class
+    // with one of these on a method is a test class. MSTest still needs [TestClass].
+    private static readonly HashSet<string> NUnitClassAttributes = new(StringComparer.Ordinal)
+    {
+        "TestFixtureAttribute",
+    };
+
+    private static readonly HashSet<string> NUnitMethodAttributes = new(StringComparer.Ordinal)
+    {
+        "TestAttribute",
+    };
+
+    private static readonly HashSet<string> XunitMethodAttributes = new(StringComparer.Ordinal)
+    {
         "FactAttribute",
     };
 
@@ -113,14 +143,39 @@ internal static class TestCaseDiscovery
         return tests;
     }
 
+    /// <summary>
+    /// Which framework's rules <paramref name="testClass"/> runs by: MSTest's, unless it is an
+    /// NUnit fixture (<c>[TestFixture]</c>, or a method with NUnit's <c>[Test]</c>) or an xUnit test
+    /// class (a method with <c>[Fact]</c>).
+    /// </summary>
+    public static TestClassKind KindOf(Type testClass)
+    {
+        var classAttributes = testClass.GetCustomAttributes(true);
+        if (classAttributes.Any(a => TestCaseExpander.IsOrDerivesFrom(a, NUnitClassAttributes))
+            || HasTestMethodWith(testClass, NUnitMethodAttributes))
+        {
+            return TestClassKind.NUnit;
+        }
+
+        if (classAttributes.Any(a => TestCaseExpander.IsOrDerivesFrom(a, ClassAttributes)))
+            return TestClassKind.MSTest;
+
+        return HasTestMethodWith(testClass, XunitMethodAttributes) ? TestClassKind.Xunit : TestClassKind.MSTest;
+    }
+
     private static bool IsTestClass(Type type)
     {
         if (type.IsAbstract || !type.IsClass)
             return false;
 
-        return type.GetCustomAttributes(true)
-            .Any(a => TestCaseExpander.IsOrDerivesFrom(a, ClassAttributes));
+        return type.GetCustomAttributes(true).Any(a => TestCaseExpander.IsOrDerivesFrom(a, ClassAttributes))
+            || HasTestMethodWith(type, NUnitMethodAttributes)
+            || HasTestMethodWith(type, XunitMethodAttributes);
     }
+
+    private static bool HasTestMethodWith(Type type, IReadOnlySet<string> attributeNames)
+        => type.GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .Any(m => IsTestMethod(m) && m.GetCustomAttributes(true).Any(a => TestCaseExpander.IsOrDerivesFrom(a, attributeNames)));
 
     private static bool IsTestMethod(MethodInfo method)
     {

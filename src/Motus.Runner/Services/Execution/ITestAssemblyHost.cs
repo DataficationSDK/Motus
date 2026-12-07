@@ -15,7 +15,10 @@ internal interface ITestAssemblyHost : IAsyncDisposable
     /// Runs the assembly's <c>[AssemblyInitialize]</c> methods, once for the life of the host.
     /// Returns what went wrong, or null when they ran or there are none.
     /// </summary>
-    Task<TestHostFailure?> InitializeAsync(CancellationToken cancellationToken = default);
+    /// <param name="plannedTestIds">The ids of the tests the run will ask for. With them, an NUnit
+    /// fixture's one-time teardown and an xUnit class's fixtures run after the class's last test;
+    /// without them, at cleanup.</param>
+    Task<TestHostFailure?> InitializeAsync(IReadOnlyCollection<string>? plannedTestIds = null, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Runs the discovered test case <paramref name="testId"/> once, or when no case has that id, the
@@ -25,8 +28,9 @@ internal interface ITestAssemblyHost : IAsyncDisposable
     Task<TestCaseReport> RunAsync(string testId, string fullName, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Runs <c>[ClassCleanup]</c> and NUnit <c>[OneTimeTearDown]</c> for each class that ran a test,
-    /// then the assembly's <c>[AssemblyCleanup]</c> methods.
+    /// Runs <c>[ClassCleanup]</c> and NUnit <c>[OneTimeTearDown]</c> for each class that ran a test
+    /// and has not been torn down, disposes the xUnit fixtures still in use, then runs the
+    /// assembly's <c>[AssemblyCleanup]</c> methods.
     /// </summary>
     Task CleanupAsync(CancellationToken cancellationToken = default);
 }

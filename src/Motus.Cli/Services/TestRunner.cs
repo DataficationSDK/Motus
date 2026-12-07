@@ -67,7 +67,7 @@ public sealed class TestRunner(int maxWorkers)
         var hosts = tests.Select(HostFor).Distinct().ToList();
         foreach (var host in hosts)
         {
-            var failure = await host.InitializeAsync();
+            var failure = await host.InitializeAsync(tests.Where(t => !t.IsIgnored && HostFor(t) == host).Select(t => t.TestId).ToList());
             if (failure is not null)
             {
                 failedHosts.Add(host);

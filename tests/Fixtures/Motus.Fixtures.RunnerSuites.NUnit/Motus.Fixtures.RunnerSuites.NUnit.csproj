@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- An NUnit suite that motus run has to run as NUnit does: one fixture instance for all its
+       tests, with one-time setup and teardown on it, and MotusTestBase getting its browser. Run
+       through motus run by the runner's tests in Motus.Cli.Tests (RunnerSuitesTests), not by
+       dotnet test, since some of its tests fail on purpose. Each test writes what ran to the file
+       named by MOTUS_RUNNER_SUITES_LOG, when it is set, so those tests can check the order. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.0" />
+    <PackageReference Include="NUnit" Version="4.3.2" />
+    <PackageReference Include="NUnit3TestAdapter" Version="4.6.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Motus.Testing.NUnit\Motus.Testing.NUnit.csproj" />
+  </ItemGroup>
+
+</Project>

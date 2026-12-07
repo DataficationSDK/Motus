@@ -42,4 +42,25 @@
     </AssemblyAttribute>
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- xUnit and NUnit suites that motus run has to run the way their own frameworks do, and the
+         adapter's own xUnit suite, which has to pass under motus run as it does under dotnet test.
+         See RunnerSuitesTests. -->
+    <ProjectReference Include="..\Fixtures\Motus.Fixtures.RunnerSuites.xUnit\Motus.Fixtures.RunnerSuites.xUnit.csproj" ReferenceOutputAssembly="false" ExcludeAssets="all" Private="false" />
+    <ProjectReference Include="..\Fixtures\Motus.Fixtures.RunnerSuites.NUnit\Motus.Fixtures.RunnerSuites.NUnit.csproj" ReferenceOutputAssembly="false" ExcludeAssets="all" Private="false" />
+    <ProjectReference Include="..\Motus.Testing.xUnit.Tests\Motus.Testing.xUnit.Tests.csproj" ReferenceOutputAssembly="false" ExcludeAssets="all" Private="false" />
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>RunnerSuitesXunitOutput</_Parameter1>
+      <_Parameter2>$(MSBuildThisFileDirectory)..\Fixtures\Motus.Fixtures.RunnerSuites.xUnit\bin\$(Configuration)\</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>RunnerSuitesNUnitOutput</_Parameter1>
+      <_Parameter2>$(MSBuildThisFileDirectory)..\Fixtures\Motus.Fixtures.RunnerSuites.NUnit\bin\$(Configuration)\</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>XunitAdapterTestsOutput</_Parameter1>
+      <_Parameter2>$(MSBuildThisFileDirectory)..\Motus.Testing.xUnit.Tests\bin\$(Configuration)\</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
 </Project>

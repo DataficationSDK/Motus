@@ -73,7 +73,7 @@ public sealed class TestExecutionService(
 
                 hosts[group.Key] = host;
 
-                var failure = await host.InitializeAsync(ct);
+                var failure = await host.InitializeAsync(group.Where(t => !t.IsIgnored).Select(t => t.TestId ?? t.FullName).ToList(), ct);
                 if (failure is not null)
                 {
                     logger.LogError("AssemblyInitialize failed for {Assembly}: {Message}", first.AssemblyName, failure.Message);
