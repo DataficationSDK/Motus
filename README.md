@@ -113,11 +113,11 @@ Enable the audit lifecycle hook via config or CLI to run audits automatically:
 # Report violations without failing tests
 motus run ./bin/Debug/net10.0/MyTests.dll --a11y warn
 
-# Fail tests on error-severity violations
+# Fail tests on error-severity violations, and on warnings unless includeWarnings is false
 motus run ./bin/Debug/net10.0/MyTests.dll --a11y enforce
 ```
 
-Or in `motus.config.json`:
+Or in `motus.config.json`, which enforces under `dotnet test` with the Motus base classes as well as under `motus run`:
 
 ```json
 {

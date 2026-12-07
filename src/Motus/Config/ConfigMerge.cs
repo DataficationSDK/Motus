@@ -42,9 +42,13 @@ internal static class ConfigMerge
         var a11y = config.Accessibility;
         if (a11y is not null && options.Accessibility is null)
         {
+            // A value that names no mode keeps the default. Taking what a failed parse leaves behind
+            // would be Off, and a typo would then switch auditing off without a word.
             var mode = AccessibilityMode.Enforce;
-            if (a11y.Mode is not null)
-                Enum.TryParse(a11y.Mode, ignoreCase: true, out mode);
+            if (a11y.Mode is not null
+                && Enum.TryParse<AccessibilityMode>(a11y.Mode, ignoreCase: true, out var parsed)
+                && Enum.IsDefined(parsed))
+                mode = parsed;
 
             result = result with
             {

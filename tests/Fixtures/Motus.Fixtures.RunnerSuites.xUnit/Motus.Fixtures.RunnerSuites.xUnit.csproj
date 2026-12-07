@@ -21,4 +21,9 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- For the accessibility tests, which open a page through BrowserContextFixture. -->
+    <ProjectReference Include="..\..\..\src\Motus.Testing.xUnit\Motus.Testing.xUnit.csproj" />
+  </ItemGroup>
+
 </Project>

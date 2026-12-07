@@ -216,7 +216,7 @@ Controls the built-in accessibility audit hook. When enabled, Motus runs axe-sty
 | Property | Type | Default | Description |
 |---|---|---|---|
 | `enable` | `bool` | `false` | Master switch for the accessibility audit hook. |
-| `mode` | `string` | `"Enforce"` | How violations are handled. Accepted values: `Off`, `Warn`, `Enforce`. `Enforce` fails the test on error-severity violations. `Warn` logs them without failing. `Off` disables auditing regardless of `enable`. |
+| `mode` | `string` | `"Enforce"` | How violations are handled. Accepted values: `Off`, `Warn`, `Enforce`. `Enforce` fails the test on error-severity violations, and on warning-severity ones while `includeWarnings` is `true`. `Warn` logs them without failing. `Off` disables auditing regardless of `enable`. A value that names no mode keeps the default. See [Where enforcement happens](./accessibility-testing.md#where-enforcement-happens). |
 | `auditAfterNavigation` | `bool` | `true` | Run an audit after each page navigation. |
 | `auditAfterActions` | `bool` | `false` | Run an audit after mutating actions such as click, fill, and selectOption. |
 | `includeWarnings` | `bool` | `true` | Treat warning-severity findings as failures alongside errors (when mode is `Enforce`). |

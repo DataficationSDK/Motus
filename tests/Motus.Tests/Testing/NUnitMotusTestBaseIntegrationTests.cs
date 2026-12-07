@@ -141,6 +141,36 @@ public class NUnitMotusTestBaseIntegrationTests
             events);
     }
 
+    [TestMethod]
+    public async Task EnforcedAccessibilityViolation_FailsTearDownAfterTheContextIsClosed()
+    {
+        dynamic fixture = Activator.CreateInstance(
+            s_fixtures.Value.GetType(FixtureNamespace + "EnforcingAccessibilityFixture", throwOnError: true)!)!;
+        await fixture.OneTimeSetUp();
+        try
+        {
+            IBrowser browser = fixture.FixtureBrowser;
+
+            await fixture.SetUp();
+            IPage page = fixture.CurrentPage;
+            await page.GotoAsync("data:text/html," + Uri.EscapeDataString(
+                "<html lang=\"en\"><head><title>t</title></head><body><main><img src=\"x.png\"></main></body></html>"));
+
+            var failure = await Assert.ThrowsExceptionAsync<MotusAssertionException>(() => (Task)fixture.TearDown());
+
+            StringAssert.Contains(failure.Message, "a11y-alt-text");
+            Assert.AreEqual(0, browser.Contexts.Count, "the context is closed before the test is failed");
+            Assert.ThrowsException<InvalidOperationException>(() => { IPage _ = fixture.CurrentPage; });
+            var reported = (IEnumerable<bool>)s_fixtures.Value.GetType(FixtureNamespace + "EnforcingAccessibilityFixture")!
+                .GetProperty("Reported")!.GetValue(null)!;
+            CollectionAssert.AreEqual(new[] { false }, reported.ToArray(), "plugin reporters hear the test as failed");
+        }
+        finally
+        {
+            await fixture.OneTimeTearDown();
+        }
+    }
+
     private static object NewHandDrivenFixture()
         => Activator.CreateInstance(s_fixtures.Value.GetType(FixtureNamespace + "HandDrivenFixture", throwOnError: true)!)!;
 

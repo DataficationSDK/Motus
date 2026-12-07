@@ -29,7 +29,8 @@ internal sealed class AccessibilityAuditHook : IPlugin, ILifecycleHook
 
     public Task OnLoadedAsync(IPluginContext context)
     {
-        if (!_options.Enable)
+        // Off switches auditing off whatever Enable says.
+        if (!_options.Enable || _options.Mode == AccessibilityMode.Off)
             return Task.CompletedTask;
 
         _context = ((PluginContext)context).Context;
@@ -79,7 +80,15 @@ internal sealed class AccessibilityAuditHook : IPlugin, ILifecycleHook
             var testInfo = _context.ReporterTestInfo;
             foreach (var violation in result.Violations)
             {
-                AccessibilityViolationSink.Add(violation);
+                // Whether it fails the test is decided here, by the options this context runs
+                // with. motus run reads it from the sink while it collects; otherwise it is kept
+                // against the context for the test framework base classes. Keeping it in both would
+                // fail an xUnit class fixture again when the runner disposes it after the class.
+                var counts = AccessibilityEnforcement.Counts(_options, violation);
+                AccessibilityViolationSink.Add(violation, counts);
+                if (counts && !AccessibilityViolationSink.IsCollecting)
+                    AccessibilityEnforcement.Record(_context, violation);
+
                 await _context.Reporters.FireOnAccessibilityViolationAsync(violation, testInfo)
                     .ConfigureAwait(false);
             }

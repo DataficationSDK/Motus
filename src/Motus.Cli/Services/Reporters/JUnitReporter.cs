@@ -97,15 +97,19 @@ public sealed class JUnitReporter(string outputPath) : IReporter, IAccessibility
 
             if (_violations.TryGetValue(result.TestName, out var violations) && violations.Count > 0)
             {
-                var details = string.Join("\n", violations.Select(v =>
+                var details = $"{violations.Count} accessibility violation(s):\n" + string.Join("\n", violations.Select(v =>
                 {
                     var selector = v.Selector is not null ? $" ({v.Selector})" : "";
                     return $"[{v.Severity}] {v.RuleId}: {v.Message}{selector}";
                 }));
-                testCase.Add(new XElement("failure",
-                    new XAttribute("type", "accessibility"),
-                    new XAttribute("message", $"{violations.Count} accessibility violation(s)"),
-                    details));
+
+                // Violations travel with the outcome the run gave the test and never make one of
+                // their own: a <failure> is what CI counts, so they join the test's failure when it
+                // failed and its output when it passed.
+                if (testCase.Element("failure") is { } failure)
+                    failure.Add(failure.Value.Length > 0 ? "\n" + details : details);
+                else
+                    AppendSystemOut(testCase, details);
             }
 
             if (_perfMetrics.TryGetValue(result.TestName, out var pm))
@@ -124,8 +128,7 @@ public sealed class JUnitReporter(string outputPath) : IReporter, IAccessibility
 
             if (result.Attachments is { Count: > 0 })
             {
-                testCase.Add(new XElement("system-out",
-                    string.Join("\n", result.Attachments)));
+                AppendSystemOut(testCase, string.Join("\n", result.Attachments));
             }
 
             testSuite.Add(testCase);
@@ -137,5 +140,14 @@ public sealed class JUnitReporter(string outputPath) : IReporter, IAccessibility
             Directory.CreateDirectory(dir);
         await File.WriteAllTextAsync(outputPath, doc.ToString());
         Console.WriteLine($"JUnit report written to {outputPath}");
+    }
+
+    /// <summary>Adds to the test case's one <c>&lt;system-out&gt;</c>, creating it on first use.</summary>
+    private static void AppendSystemOut(XElement testCase, string text)
+    {
+        if (testCase.Element("system-out") is { } systemOut)
+            systemOut.Add("\n" + text);
+        else
+            testCase.Add(new XElement("system-out", text));
     }
 }
