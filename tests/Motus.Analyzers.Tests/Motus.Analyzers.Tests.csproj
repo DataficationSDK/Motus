@@ -29,4 +29,13 @@
     <ProjectReference Include="..\..\src\Motus.Abstractions\Motus.Abstractions.csproj" />
   </ItemGroup>
 
+  <!-- Both referenced projects pack on build, so their packages sit beside their build output by the
+       time these tests run. The paths are handed to the tests so they can check what actually ships. -->
+  <ItemGroup>
+    <AssemblyMetadata Include="MotusAnalyzersPackage"
+                      Value="$(MSBuildThisFileDirectory)../../src/Motus.Analyzers/bin/$(Configuration)/Motus.Analyzers.$(Version).nupkg" />
+    <AssemblyMetadata Include="MotusAbstractionsPackage"
+                      Value="$(MSBuildThisFileDirectory)../../src/Motus.Abstractions/bin/$(Configuration)/Motus.Abstractions.$(Version).nupkg" />
+  </ItemGroup>
+
 </Project>

@@ -22,8 +22,6 @@ This generator produces two categories of code at compile time. First, it reads 
 
 ## Installation
 
-```shell
-dotnet add package Motus.Codegen
-```
+You do not need to add this package. The generator ships inside [Motus.Abstractions](https://www.nuget.org/packages/Motus.Abstractions) as an analyzer, so it runs in every project that references `Motus.Abstractions`, directly or through [Motus](https://www.nuget.org/packages/Motus) or one of the test framework packages, and `[MotusPlugin]` types are registered with no further setup.
 
-This package is automatically included when you reference [Motus](https://www.nuget.org/packages/Motus). Direct installation is only needed for advanced scenarios.
+This package carries the generator as an ordinary library rather than as an analyzer, so referencing it on its own does not run the generator.

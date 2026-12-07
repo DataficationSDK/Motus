@@ -8,7 +8,13 @@ Three of the rules include IDE code fixes that apply the correction automaticall
 
 ## Installation
 
-Add the package to your test project. Because it is a Roslyn analyzer it must be referenced with `PrivateAssets="all"` so that it is not propagated to consumers of your project.
+Add the package to your test project:
+
+```bash
+dotnet add package Motus.Analyzers
+```
+
+The package is a development dependency, so the command writes the reference with `PrivateAssets="all"`: the rules run when your project builds and do not flow on to projects that reference it. Written by hand, the reference looks like this:
 
 ```xml
 <ItemGroup>
@@ -19,7 +25,9 @@ Add the package to your test project. Because it is a Roslyn analyzer it must be
 </ItemGroup>
 ```
 
-The analyzers target `netstandard2.0` and are compatible with any project that references `Microsoft.CodeAnalysis.CSharp` 4.x or later.
+The package holds only the analyzer assembly, under `analyzers/dotnet/cs`, and declares no dependencies, so nothing from it is copied into your build output. Neither `Motus` nor the test framework packages include it: a project gets the rules only by referencing `Motus.Analyzers` itself. Versions 1.1.0 and earlier packed the assembly as an ordinary library, and referencing them runs no rules.
+
+The analyzers target `netstandard2.0` and are built against Roslyn 4.12, so they load in any C# compiler from version 4.12 on. Your project does not need to reference `Microsoft.CodeAnalysis.CSharp` itself. Every toolchain that can build a `net10.0` project already has a new enough compiler: the .NET 10 SDK ships compiler 5.0, and building in Visual Studio requires version 17.14 or later, whose compiler is 4.14.
 
 ---
 
