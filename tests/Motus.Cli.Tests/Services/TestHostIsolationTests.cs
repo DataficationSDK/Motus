@@ -37,14 +37,11 @@ public class TestHostIsolationTests
 
     /// <summary>
     /// The runner is built for the newest .NET it supports and cannot load on an older one, so a
-    /// suite built for an older one runs on the runner's.
+    /// suite built for an older one runs on the runner's. The fixture's net8.0 build is that suite.
     /// </summary>
     [TestMethod]
     public async Task SuiteBuiltForAnOlderDotNet_RunsOnTheRunnersDotNet()
     {
-        if (Environment.Version.Major <= 8)
-            Assert.Inconclusive("Runs only where the runner is built for a newer .NET than the fixture's oldest.");
-
         var path = WebAppFixturePath("net8.0");
         if (!File.Exists(path))
             Assert.Inconclusive($"The net8.0 fixture has not been built: {path}");

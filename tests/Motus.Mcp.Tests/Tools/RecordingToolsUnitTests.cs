@@ -15,8 +15,8 @@ public class RecordingToolsUnitTests
     [TestInitialize]
     public void Setup()
     {
-        // A directory per test: the net8.0 and net10.0 test assemblies run as separate processes
-        // and would otherwise contend for one fixed path under the temp dir.
+        // A directory per test, so a test never sees what another test or an earlier run left
+        // behind, and two runs of the suite on one machine never share a path under the temp dir.
         _outputDir = Path.Combine(Path.GetTempPath(), $"motus_recording_{Guid.NewGuid():N}");
         _policy = new SecurityPolicy(new McpServerLaunchOptions { OutputDirectory = _outputDir });
     }

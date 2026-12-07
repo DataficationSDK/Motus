@@ -17,8 +17,8 @@ public class SecurityPolicyTests
     [TestInitialize]
     public void Setup()
     {
-        // One tree per test: the net8.0 and net10.0 test assemblies run as separate processes and
-        // would otherwise contend for one fixed path under the temp dir.
+        // One tree per test, so a test never sees what another test or an earlier run left behind,
+        // and two runs of the suite on one machine never share a path under the temp dir.
         _root = Path.Combine(Path.GetTempPath(), $"motus_policy_{Guid.NewGuid():N}");
         _outputDir = Path.Combine(_root, "output");
         _outside = Path.Combine(_root, "outside");

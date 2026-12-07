@@ -11,14 +11,13 @@ public class TestHostLauncherTests
     [DataRow("net10.0", false)]
     [DataRow("net11.0", false)]
     [DataRow("netcoreapp3.1", true)]
-    public void NeedsNewerRuntime_WhenTheSuiteTargetsAnOlderDotNetThanTheRunner(string tfm, bool expectedOnNet10)
+    public void NeedsNewerRuntime_WhenTheSuiteTargetsAnOlderDotNetThanTheRunner(string tfm, bool expected)
     {
         var path = Path.Combine(Path.GetTempPath(), $"motus-{Guid.NewGuid():N}.runtimeconfig.json");
         File.WriteAllText(path, $$"""{ "runtimeOptions": { "tfm": "{{tfm}}" } }""");
         try
         {
-            // The runner here is the build for the framework these tests run on.
-            var expected = Environment.Version.Major >= 10 ? expectedOnNet10 : tfm == "netcoreapp3.1";
+            // The runner is built for net10.0, so a suite built for anything older needs a newer runtime.
             Assert.AreEqual(expected, TestHostLauncher.NeedsNewerRuntime(path));
         }
         finally

@@ -4,7 +4,7 @@ Motus is a browser automation and testing framework for .NET that communicates d
 
 ## Prerequisites
 
-- .NET 8.0 SDK or later
+- .NET 10 SDK or later
 - A test framework of your choice (MSTest, NUnit, or xUnit)
 
 ## Installation
@@ -135,13 +135,13 @@ dotnet test
 Or use the Motus CLI for richer output and reporting:
 
 ```bash
-motus run bin/Release/net8.0/MyTests.dll --reporter console
+motus run bin/Release/net10.0/MyTests.dll --reporter console
 ```
 
 Add `--visual` to open the Blazor-based visual runner:
 
 ```bash
-motus run bin/Release/net8.0/MyTests.dll --visual
+motus run bin/Release/net10.0/MyTests.dll --visual
 ```
 
 ### Headed Mode

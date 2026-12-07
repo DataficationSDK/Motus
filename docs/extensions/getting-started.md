@@ -6,7 +6,7 @@ Motus is designed to be extended. The plugin system lets you ship custom selecto
 
 ## Prerequisites
 
-- .NET 8 SDK or later
+- .NET 10 SDK or later
 - A working Motus installation (the `Motus` and `Motus.Abstractions` NuGet packages)
 - Familiarity with async/await in C#
 
@@ -14,7 +14,7 @@ Motus is designed to be extended. The plugin system lets you ship custom selecto
 
 ## Project Setup
 
-Create a new class library targeting `net8.0` or `net10.0`:
+Create a new class library targeting `net10.0`:
 
 ```bash
 dotnet new classlib -n MyCompany.Motus.NavigationLogger
@@ -27,7 +27,7 @@ Add a reference to `Motus.Abstractions`. This is the only package you need to bu
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -286,7 +286,7 @@ Build the project, reference the assembly from your test project, and Motus will
 
 ## Loading and Debugging Tips
 
-**Verify discovery.** Set a breakpoint in `OnLoadedAsync` or add a console write. If it is never hit, check that `[MotusPlugin]` is applied and that the generator ran. Inspect `obj/Debug/net8.0/generated/Motus.Codegen/` for the `MotusPluginRegistry.g.cs` file.
+**Verify discovery.** Set a breakpoint in `OnLoadedAsync` or add a console write. If it is never hit, check that `[MotusPlugin]` is applied and that the generator ran. Inspect `obj/Debug/net10.0/generated/Motus.Codegen/` for the `MotusPluginRegistry.g.cs` file.
 
 **Check for generator warnings.** Run `dotnet build` and look for `MOTUS001`-`MOTUS004` diagnostics. Any flagged class is silently skipped by the engine.
 

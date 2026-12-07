@@ -9,7 +9,7 @@ Motus separates the two. Retries are governed by a policy that decides which fai
 `--retries` sets how many extra attempts a failing test gets. `--retry-policy` decides which failures qualify.
 
 ```bash
-motus run bin/Release/net8.0/MyTests.dll --retries 2 --retry-policy flake
+motus run bin/Release/net10.0/MyTests.dll --retries 2 --retry-policy flake
 ```
 
 | Policy | Retries | Use when |
@@ -32,7 +32,7 @@ Each result carries `Attempts` alongside `Flaky` and `Quarantined`, so a report 
 By default a flaky test passes the run and prints a warning. `--fail-on-flaky` makes the run exit non-zero instead:
 
 ```bash
-motus run bin/Release/net8.0/MyTests.dll --retries 2 --retry-policy flake --fail-on-flaky
+motus run bin/Release/net10.0/MyTests.dll --retries 2 --retry-policy flake --fail-on-flaky
 ```
 
 This is the setting that stops flakiness accumulating. Without it, a suite can drift into needing retries everywhere and still report success indefinitely.
@@ -57,7 +57,7 @@ The attribute is inherited, so applying it to a base class quarantines the tests
 Or supply a list file, which quarantines without touching the source. That suits a suite you do not own, or a temporary measure you want gone from the branch cleanly:
 
 ```bash
-motus run bin/Release/net8.0/MyTests.dll --quarantine quarantine.txt
+motus run bin/Release/net10.0/MyTests.dll --quarantine quarantine.txt
 ```
 
 One fully qualified test name per line. A data-driven test is listed by the name of one row, such as `MyTests.CheckoutTests.PaysBy (card)`, or by its method, `MyTests.CheckoutTests.PaysBy`, which covers every row. Blank lines are ignored, and a line whose first non-blank character is `#` is a comment. The whole line is the name, so a trailing `# reason` on the same line becomes part of it and the entry silently matches nothing; put the reason on its own line above.
@@ -77,7 +77,7 @@ The two mechanisms combine rather than conflict: a test is quarantined if the at
 A single run tells you a test was flaky once. What you usually need to know is whether it has been flaky for a month.
 
 ```bash
-motus run bin/Release/net8.0/MyTests.dll --retries 2 --retry-policy flake --flaky-history flake-history.json
+motus run bin/Release/net10.0/MyTests.dll --retries 2 --retry-policy flake --flaky-history flake-history.json
 ```
 
 The file accumulates per-test counters across runs, merging with whatever is already there:

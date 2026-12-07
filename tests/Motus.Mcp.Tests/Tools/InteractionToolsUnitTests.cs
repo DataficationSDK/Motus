@@ -145,8 +145,8 @@ public class InteractionToolsUnitTests
 
     /// <summary>
     /// A directory the reads are allowed to come from, standing in for the roots an MCP client
-    /// reports. A unique name per run: the net8.0 and net10.0 test assemblies run as separate
-    /// processes and would otherwise contend for one fixed path under the temp dir.
+    /// reports. A unique name per call, so a test never sees what another test or an earlier run
+    /// left behind, and two runs of the suite on one machine never share a path under the temp dir.
     /// </summary>
     private static (string Directory, SecurityPolicy Policy) ReadableDirectory()
     {

@@ -1,8 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- A suite that hosts Motus.Fixtures.WebApp with WebApplicationFactory, which motus run has to
-       run in a test host of its own: see TestHostIsolationTests in Motus.Cli.Tests. It passes under
-       dotnet test as well. -->
+       run in a test host of its own: see TestHostIsolationTests in Motus.Cli.Tests. Its net10.0
+       build passes under dotnet test as well.
+
+       It references no Motus package, so it can also stand for a user's suite built for an older
+       .NET than motus. The net8.0 build is that suite: motus runs it on the runner's .NET, which is
+       what TestHostIsolationTests checks. It is built but not run by dotnet test, since running it
+       there would need a .NET 8 runtime that nothing else in the repository needs. -->
 
   <PropertyGroup>
     <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
@@ -10,6 +15,12 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
+    <!-- net8.0 is out of support on purpose here. -->
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <IsTestProject>false</IsTestProject>
   </PropertyGroup>
 
   <ItemGroup>
