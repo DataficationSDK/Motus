@@ -18,6 +18,12 @@ When Motus initializes, it walks up from `Environment.CurrentDirectory`, checkin
 
 Under `motus run`, the tests run in a test host process whose current directory is the test assembly's output folder. The test host looks for `motus.config.json` from the directory `motus run` was started in, as the runner does, so both read the same file. Relative paths in the file are resolved later, when they are used, against the output folder. See [`motus run`](../reference/cli.md#motus-run).
 
+### Reading the File
+
+The file may contain `//` and `/* */` comments and trailing commas, and key names are matched in any case, so `"Headless"` and `"headless"` are the same setting. A top-level `$schema` key, which editors use to find a schema, is allowed and ignored.
+
+A file that cannot be read, or that is not valid JSON or holds a value of the wrong type (such as `"headless": "true"`), is reported on standard error, with the path and the reason, and left out: Motus runs with its defaults plus the environment variables, which apply whether or not the file could be read. A key that is not a setting, such as a misspelled `"headles"` or a key from an older Motus, is reported the same way, and the rest of the file applies. Each problem is reported once by each process that reads the file. `motus mcp --config`, which names its file outright, stops instead when that file cannot be read.
+
 ### Complete Schema
 
 ```json
@@ -41,20 +47,19 @@ Under `motus run`, the tests run in a test host process whose current directory 
     }
   },
   "locator": {
-    "timeout": 5000,
-    "selectorPriority": ["role", "label", "placeholder", "text", "testid", "css"]
+    "timeout": 5000
   },
   "assertions": {
     "timeout": 5000
   },
   "reporter": {
-    "default": ["console", "html"],
-    "ci": ["junit", "html"]
+    "default": ["console", "html:test-results/report.html"],
+    "ci": ["junit:test-results/junit.xml", "html:test-results/report.html"]
   },
   "recorder": {
     "output": "tests/recorded",
-    "framework": "motus",
-    "selectorPriority": ["role", "label", "testid", "css"]
+    "framework": "mstest",
+    "selectorPriority": ["role", "data-testid", "text", "css"]
   },
   "failure": {
     "screenshot": true,
@@ -145,7 +150,7 @@ Controls the default browser context created for each test.
 |---|---|---|---|
 | `locale` | `string` | `null` | BCP 47 locale tag applied to the context, e.g. `"en-US"` or `"fr-FR"`. |
 | `colorScheme` | `string` | `null` | Preferred color scheme emulated. Accepted values: `Light`, `Dark`, `NoPreference`. Case-insensitive. |
-| `recordVideo` | `bool` | `false` | Whether to record video for all pages in the context. Configuring full video output requires `RecordVideoOptions` in code. |
+| `recordVideo` | `bool` | `false` | Record a video of every page in the context into `test-results/videos`, relative to the current directory (the test assembly's output folder under `motus run`). To choose the directory or the video size, set `ContextOptions.RecordVideo` in code, which takes precedence. |
 | `ignoreHTTPSErrors` | `bool` | `false` | Ignore TLS certificate errors on all requests. |
 | `viewport.width` | `int` | `null` | Viewport width in pixels. Both `width` and `height` must be set for the viewport to apply. |
 | `viewport.height` | `int` | `null` | Viewport height in pixels. Both `width` and `height` must be set for the viewport to apply. |
@@ -156,8 +161,9 @@ Controls the default behavior of element locators.
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `timeout` | `int` (ms) | `null` | Maximum time to wait for a locator to find its element. |
-| `selectorPriority` | `string[]` | `null` | Ordered list of selector strategies the locator engine tries before falling back to CSS. |
+| `timeout` | `int` (ms) | `30000` | Maximum time a locator action, such as a click or a fill, waits for its element when neither the call nor the locator's `LocatorOptions.Timeout` gives one. Locators chained from a locator keep its timeout. |
+
+A selector names its own strategy with a prefix such as `text=`, `role=` or `data-testid=`, and a selector without one is CSS, so there is no locator setting for strategy order. The order the recorder and `motus codegen` try strategies in is `recorder.selectorPriority`.
 
 ### `assertions` Section
 
@@ -169,22 +175,24 @@ Controls the default timeout used by Motus assertion helpers.
 
 ### `reporter` Section
 
-Selects which reporters are active. Reporters are referenced by their registered plugin keys.
+Selects the reporters `motus run` uses when no `--reporter` is given on the command line. Each entry takes the same form as a `--reporter` value: `console`, `junit:<path>`, `html:<path>` or `trx:<path>`. An entry that is not one of these stops the run with an error before any test starts.
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `default` | `string[]` | `null` | Reporters used in non-CI runs. |
+| `default` | `string[]` | `null` | Reporters used outside CI, and in CI when `ci` is not set. With neither set, the run reports to the console. |
 | `ci` | `string[]` | `null` | Reporters used when a CI environment is detected. When set, this list replaces `default` in CI. |
+
+A CI environment is one where the `CI` environment variable is set to anything other than an empty value, `false` or `0`, as most build services set it, or where `TF_BUILD` is set, as Azure Pipelines sets it.
 
 ### `recorder` Section
 
-Controls code generation when using the Motus Recorder.
+Defaults for `motus record` and `motus codegen`. An option given on the command line wins over the matching setting.
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `output` | `string` | `null` | Directory where recorded test files are written. |
-| `framework` | `string` | `null` | Target framework for generated code, e.g. `"motus"`. |
-| `selectorPriority` | `string[]` | `null` | Ordered list of selector strategies the recorder prefers when generating locators. |
+| `output` | `string` | `null` | Directory `motus record` writes `recorded-test.cs` and its selector manifest to when `--output` is not given. It is created if it does not exist. |
+| `framework` | `string` | `null` | Test framework `motus record` generates code for when `--framework` is not given: `mstest` (the default), `xunit` or `nunit`. Any other value stops the command before the browser opens. |
+| `selectorPriority` | `string[]` | `null` | Selector strategies `motus record` and `motus codegen` try first, in order, when `--selector-priority` is not given. The built-in strategies are `data-testid`, `role`, `text`, `css` and `xpath`; those not named follow in their usual order. A name that matches no strategy stops the command with an error. |
 
 ### `failure` Section
 
@@ -362,7 +370,7 @@ Boolean variables accept `true`, `false`, `1`, or `0` (case-insensitive). Intege
 
 > `MOTUS_PROTOCOL_LOG` is the one variable read on every launch and connect rather than once at startup, so a long-running host such as `motus mcp` picks a change up the next time it connects to a browser. It has no config file key, because a debugging switch is not something to commit.
 
-> Not all config file sections have environment variable coverage. `reporter`, `recorder`, the locator `selectorPriority` arrays, and `performance.collectAfterNavigation` are file-only settings. Use the config file for those.
+> Not all config file sections have environment variable coverage. `reporter`, `recorder`, and `performance.collectAfterNavigation` are file-only settings. Use the config file for those.
 
 > For `flaky` and `shard`, command-line options on `motus run` are a further layer above environment variables: `--retries`, `--retry-policy`, `--fail-on-flaky`, `--quarantine`, `--flaky-history`, and `--shard` each win over the file and the environment.
 
@@ -398,6 +406,7 @@ The merge checks are per-property:
 - `ColorScheme` -- applied only when `options.ColorScheme is null`.
 - `IgnoreHTTPSErrors` -- a config value of `true` is applied when `options.IgnoreHTTPSErrors` is `false`. A config value of `false` never overrides a caller-set `true`.
 - `Viewport` -- applied only when `options.Viewport is null`. Both `width` and `height` must be non-null in the config for a viewport to be applied.
+- `RecordVideo`: a config value of `true` records into `test-results/videos`, applied only when `options.RecordVideo is null`.
 - `Accessibility` -- the entire `AccessibilityOptions` object is applied only when `options.Accessibility is null`.
 - `Performance` -- the entire `PerformanceOptions` object is applied only when `options.Performance is null`.
 

@@ -34,7 +34,9 @@ internal sealed class Locator : ILocator
     {
         _page = page;
         _selector = selector;
-        _defaultTimeout = options?.Timeout;
+        // The configured timeout stands in for one the locator was not given, and every locator
+        // chained from this one inherits it along with the rest of its defaults.
+        _defaultTimeout = options?.Timeout ?? MotusConfigLoader.Config.Locator?.Timeout;
         _basePierceShadow = options?.PierceShadow ?? true;
         _pierceShadow = _basePierceShadow;
         _steps = FilterStep.From(options) is { } filter ? [filter] : [];

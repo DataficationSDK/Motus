@@ -4,6 +4,8 @@ namespace Motus;
 
 internal static class ConfigMerge
 {
+    internal const string DefaultVideoDir = "test-results/videos";
+
     internal static LaunchOptions ApplyConfig(LaunchOptions options)
         => ApplyConfig(options, MotusConfigLoader.Config);
 
@@ -149,6 +151,11 @@ internal static class ConfigMerge
 
         if (options.Viewport is null && context.Viewport is { Width: not null, Height: not null })
             result = result with { Viewport = new ViewportSize(context.Viewport.Width.Value, context.Viewport.Height.Value) };
+
+        // The file turns recording on but names no directory, so videos go beside the failure
+        // screenshots and traces. Options set in code, a directory among them, win as always.
+        if (options.RecordVideo is null && context.RecordVideo is true)
+            result = result with { RecordVideo = new RecordVideoOptions { Dir = DefaultVideoDir } };
 
         return result;
     }

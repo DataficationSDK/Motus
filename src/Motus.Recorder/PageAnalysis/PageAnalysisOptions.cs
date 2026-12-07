@@ -5,7 +5,10 @@ namespace Motus.Recorder.PageAnalysis;
 /// </summary>
 public sealed class PageAnalysisOptions
 {
-    /// <summary>Ordered list of selector strategy names to try (e.g. "testid", "role", "text", "css").</summary>
+    /// <summary>
+    /// Ordered list of selector strategy names to try (e.g. "data-testid", "role", "text", "css").
+    /// A name that matches no registered strategy makes the analysis fail.
+    /// </summary>
     public IReadOnlyList<string>? SelectorPriority { get; init; }
 
     /// <summary>Maximum character length for a generated selector before it is discarded.</summary>

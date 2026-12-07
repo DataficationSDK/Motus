@@ -18,6 +18,8 @@ public static class ReporterFactory
             return spec.ToLowerInvariant() switch
             {
                 "console" => new ConsoleReporter(),
+                "junit" or "html" or "trx" => throw new ArgumentException(
+                    $"Reporter '{spec}' needs a path, as in {spec}:<path>."),
                 _ => throw new ArgumentException($"Unknown reporter format: {spec}"),
             };
         }

@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading.Channels;
 using Motus.Abstractions;
+using Motus.Recorder.PageAnalysis;
 using Motus.Recorder.Records;
 using Motus.Recorder.SelectorInference;
 
@@ -61,6 +62,12 @@ public sealed class ActionCaptureEngine : IActionCaptureEngine
         if (_recordingCts is not null)
             throw new InvalidOperationException("Recording is already in progress.");
 
+        // Ordered before anything is set up, so that a priority naming a strategy that does not
+        // exist fails here and leaves no recording half started.
+        var strategies = SelectorStrategyOrdering.Reorder(
+            ((Page)page).ContextInternal.SelectorStrategies.GetAllByPriority(),
+            _inferenceOptions?.SelectorPriority);
+
         _page = (Page)page;
         _recordingCts = new CancellationTokenSource();
 
@@ -68,7 +75,6 @@ public sealed class ActionCaptureEngine : IActionCaptureEngine
         _stateMachine = new InputStateMachine(rawWriter, _options);
 
         // Build inference engine from registered strategies
-        var strategies = _page.ContextInternal.SelectorStrategies.GetAllByPriority();
         _inferenceEngine = new SelectorInferenceEngine(strategies, _page, _inferenceOptions);
 
         // Start inference pump

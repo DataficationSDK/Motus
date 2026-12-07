@@ -48,7 +48,7 @@ motus run bin/Release/net10.0/MyTests.dll --shard 1/4 --retries 2
 |---|---|---|
 | `[assemblies]` | none | One or more test assembly paths. |
 | `--filter` | none | Keep only tests whose fully qualified name contains this substring. Case-insensitive. |
-| `--reporter` | `console` | Output format: `console`, `junit:<path>`, `html:<path>`, `trx:<path>`. Repeat for more than one. |
+| `--reporter` | `console` | Output format: `console`, `junit:<path>`, `html:<path>`, `trx:<path>`. Repeat for more than one. Without it, the `reporter` section of `motus.config.json` chooses, then the console. |
 | `--workers` | `auto` | Parallel workers. `auto` uses the processor count. |
 | `--visual` | `false` | Launch the visual runner on port 5100 instead of running in the terminal. |
 | `--a11y` | none | Run accessibility audits: `warn` reports violations, `enforce` also fails tests with error-severity violations. |
@@ -61,7 +61,7 @@ motus run bin/Release/net10.0/MyTests.dll --shard 1/4 --retries 2
 | `--flaky-history` | none | Path to a JSON file accumulating per-test run, failure and flaky-pass counts. |
 | `--shard` | none | Run one shard: `<index>/<total>`, 1-based, for example `1/4`. |
 
-The output path for a reporter is part of its value, so it is `--reporter junit:results.xml` rather than a separate flag. Passing `--reporter junit` with no path writes nowhere.
+The output path for a reporter is part of its value, so it is `--reporter junit:results.xml` rather than a separate flag. A value that names no reporter, `--reporter junit` with no path among them, stops the run with an error before any test starts.
 
 **Where tests run.** Each test assembly runs in a test host process of its own, the way `dotnet test` runs it. The process is started with the assembly's own `.deps.json` and `.runtimeconfig.json`, so the tests get the versions of their dependencies that they were built with (an app that uses SkiaSharp 3 gets SkiaSharp 3, whatever `motus` itself uses), and the ASP.NET Core and other frameworks they reference. Both `AppContext.BaseDirectory` and the current directory are the assembly's output folder, which is what `WebApplicationFactory` and anything else that reads files beside the tests expects:
 
@@ -106,7 +106,9 @@ motus record --connect ws://localhost:9222 --framework xunit
 | `--preserve-timing` | `false` | Emit delays between actions matching the original pace. |
 | `--width` | `1024` | Viewport width in pixels. |
 | `--height` | `768` | Viewport height in pixels. |
-| `--selector-priority` | none | Reserved. Accepted but not yet applied to recording. |
+| `--selector-priority` | none | Comma-separated strategy order, for example `data-testid,role,text,css`. A name that matches no strategy stops the recording before it starts. |
+
+Without `--output`, `--framework` or `--selector-priority`, the values come from the `recorder` section of `motus.config.json`. The framework is checked before the browser opens.
 
 ---
 
