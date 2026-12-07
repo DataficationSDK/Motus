@@ -7,9 +7,7 @@ namespace Motus.Cli.Services;
 /// Confidence ladder for a repair suggestion, derived from how the moved
 /// element was matched against the stored manifest fingerprint.
 /// </summary>
-#pragma warning disable SYSLIB1034
-[JsonConverter(typeof(JsonStringEnumConverter))]
-#pragma warning restore SYSLIB1034
+[JsonConverter(typeof(JsonStringEnumConverter<Confidence>))]
 internal enum Confidence
 {
     High,

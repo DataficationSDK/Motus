@@ -130,7 +130,7 @@ Install an exact Chromium revision, then point at it:
 
 ```bash
 motus install --revision 1421000
-motus run bin/Release/net8.0/MyTests.dll
+motus run bin/Release/net10.0/MyTests.dll
 ```
 
 A launch with no `channel` and no `executablePath`, or with `channel` set to `Chromium`, uses the browser `motus install` downloaded last, ahead of any Chrome, Edge or Chromium installed on the machine. `Chrome` and `Edge` still mean the branded browsers. `motus install` also reports the path it installed to. Supplying that path as `launch.executablePath`, or as `MOTUS_EXECUTABLE_PATH` in the environment, makes the choice explicit, and is needed when the install used `--path` or a suite wants a download other than the one installed last. When a revision is given the download URL is constructed for that revision rather than resolved through the stable listing, so the same revision is fetched every time.
@@ -268,7 +268,7 @@ The two halves are configured in different places, which is easy to trip over:
 ```
 
 ```bash
-motus run bin/Release/net8.0/MyTests.dll --coverage console
+motus run bin/Release/net10.0/MyTests.dll --coverage console
 ```
 
 Setting `enable` in the file turns the collector on without the flag, which is useful when every run should collect. The flag is still what selects an output format, so a config-only setup collects and enforces thresholds while printing no per-file table.

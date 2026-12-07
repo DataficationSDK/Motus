@@ -8,7 +8,7 @@ The server exposes browser automation as structured tools: navigate a page, take
 
 ## Prerequisites
 
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) or later. The tool ships builds for `net8.0` and `net10.0`, and the `net8.0` build rolls forward, so any runtime from 8 upwards works.
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) or later. The tool is built for `net10.0` and rolls forward, so any runtime from 10 upwards works.
 - The `Motus.Cli` global tool.
 - A browser. `motus install` downloads Chromium; the server can also drive an already-installed Chrome, Edge, or Firefox.
 

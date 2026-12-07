@@ -7,7 +7,7 @@ dotnet tool install -g Motus.Cli
 motus --help
 ```
 
-The tool targets .NET 8.0 or later. Most commands need a browser, which `motus install` provides.
+The tool targets .NET 10 or later. Most commands need a browser, which `motus install` provides.
 
 | Command | Purpose |
 |---|---|
@@ -32,16 +32,16 @@ Discovers tests in compiled assemblies and executes them.
 
 ```bash
 # Run everything in an assembly
-motus run bin/Release/net8.0/MyTests.dll
+motus run bin/Release/net10.0/MyTests.dll
 
 # Filter by name, and use four workers
-motus run bin/Release/net8.0/MyTests.dll --filter Checkout --workers 4
+motus run bin/Release/net10.0/MyTests.dll --filter Checkout --workers 4
 
 # Write a JUnit file for CI as well as the console table
-motus run bin/Release/net8.0/MyTests.dll --reporter console --reporter junit:results.xml
+motus run bin/Release/net10.0/MyTests.dll --reporter console --reporter junit:results.xml
 
 # One shard of four, retrying a lost browser twice
-motus run bin/Release/net8.0/MyTests.dll --shard 1/4 --retries 2
+motus run bin/Release/net10.0/MyTests.dll --shard 1/4 --retries 2
 ```
 
 | Option | Default | Description |

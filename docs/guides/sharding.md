@@ -9,13 +9,13 @@ No agent needs to know what the others took. The partition is a pure function of
 Pass `--shard <index>/<total>` to `motus run`. The index is 1-based.
 
 ```bash
-motus run bin/Release/net8.0/MyTests.dll --shard 1/4
+motus run bin/Release/net10.0/MyTests.dll --shard 1/4
 ```
 
 Each shard writes its own result file. Give them distinct names, because the merge step reads them back from disk:
 
 ```bash
-motus run bin/Release/net8.0/MyTests.dll \
+motus run bin/Release/net10.0/MyTests.dll \
   --shard 1/4 \
   --reporter console \
   --reporter junit:results.shard-1.xml
@@ -88,7 +88,7 @@ jobs:
         shard: [1, 2, 3, 4]
     steps:
       - run: |
-          motus run bin/Release/net8.0/MyTests.dll \
+          motus run bin/Release/net10.0/MyTests.dll \
             --shard ${{ matrix.shard }}/4 \
             --reporter junit:results.shard-${{ matrix.shard }}.xml
       - uses: actions/upload-artifact@v4

@@ -15,7 +15,7 @@ dotnet tool install Motus.Cli
 dotnet tool update -g Motus.Cli
 ```
 
-Requires .NET 8.0 SDK or later. Run `motus install` once so a browser is available.
+Requires .NET 10 SDK or later. Run `motus install` once so a browser is available.
 
 ## Commands
 
@@ -44,20 +44,20 @@ motus install
 motus install --channel chrome --revision 1421000
 
 # Run a suite, filtered, with four workers
-motus run bin/Release/net8.0/MyTests.dll --filter Checkout --workers 4
+motus run bin/Release/net10.0/MyTests.dll --filter Checkout --workers 4
 
 # Console output plus a JUnit file for CI. The path is part of the value.
-motus run bin/Release/net8.0/MyTests.dll --reporter console --reporter junit:results.xml
+motus run bin/Release/net10.0/MyTests.dll --reporter console --reporter junit:results.xml
 
 # Split across four agents, then merge. --expect catches a shard that never ran.
-motus run bin/Release/net8.0/MyTests.dll --shard 1/4 --reporter junit:results.shard-1.xml
+motus run bin/Release/net10.0/MyTests.dll --shard 1/4 --reporter junit:results.shard-1.xml
 motus shard merge results.shard-*.xml --output junit:results.xml --expect 4
 
 # Retry a test that lost its browser, and label anything that only passes on a retry
-motus run bin/Release/net8.0/MyTests.dll --retries 2 --retry-policy flake --fail-on-flaky
+motus run bin/Release/net10.0/MyTests.dll --retries 2 --retry-policy flake --fail-on-flaky
 
 # Collect JS and CSS coverage; repeat the flag for multiple formats
-motus run bin/Release/net8.0/MyTests.dll --coverage console --coverage html:./coverage
+motus run bin/Release/net10.0/MyTests.dll --coverage console --coverage html:./coverage
 
 # Record a session into a test, or generate page objects from a live page
 motus record --url https://example.com --output LoginTest.cs

@@ -3,7 +3,7 @@
 **Extensible browser automation and testing framework for .NET, built on a fully extensible architecture.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE.md)
-[![.NET 8 | 10](https://img.shields.io/badge/.NET-8.0%20%7C%2010.0-purple.svg)](https://dotnet.microsoft.com/download/dotnet/10.0)
+[![.NET 10](https://img.shields.io/badge/.NET-10.0-purple.svg)](https://dotnet.microsoft.com/download/dotnet/10.0)
 [![NuGet](https://img.shields.io/nuget/v/Motus?label=NuGet)](https://www.nuget.org/packages/Motus)
 
 <video src="https://github.com/user-attachments/assets/7ad5ed29-1f65-45b1-a666-3b9537835b0a" autoplay loop muted playsinline></video>
@@ -20,7 +20,7 @@ The result is a framework that talks directly to Chromium and Firefox (CDP and W
 
 ### Prerequisites
 
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) or [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
 - Chrome, Edge, or Firefox installed (or use `motus install` to download a browser binary)
 
 ### Install
@@ -81,10 +81,10 @@ motus record --output ./Tests/LoginTest.cs --framework mstest --selector-priorit
 ### Run Tests
 
 ```bash
-motus run ./bin/Debug/net8.0/MyTests.dll --workers auto --reporter console
-motus run ./bin/Debug/net8.0/MyTests.dll --visual
-motus run ./bin/Debug/net8.0/MyTests.dll --reporter html:./reports/result.html
-motus run ./bin/Debug/net8.0/MyTests.dll --reporter junit:./reports/junit.xml
+motus run ./bin/Debug/net10.0/MyTests.dll --workers auto --reporter console
+motus run ./bin/Debug/net10.0/MyTests.dll --visual
+motus run ./bin/Debug/net10.0/MyTests.dll --reporter html:./reports/result.html
+motus run ./bin/Debug/net10.0/MyTests.dll --reporter junit:./reports/junit.xml
 ```
 
 ### Accessibility Testing
@@ -111,10 +111,10 @@ Enable the audit lifecycle hook via config or CLI to run audits automatically:
 
 ```bash
 # Report violations without failing tests
-motus run ./bin/Debug/net8.0/MyTests.dll --a11y warn
+motus run ./bin/Debug/net10.0/MyTests.dll --a11y warn
 
 # Fail tests on error-severity violations
-motus run ./bin/Debug/net8.0/MyTests.dll --a11y enforce
+motus run ./bin/Debug/net10.0/MyTests.dll --a11y enforce
 ```
 
 Or in `motus.config.json`:
@@ -155,7 +155,7 @@ await Expect.That(page).ToHaveClsBelowAsync(0.1);
 Enable budget enforcement from the CLI:
 
 ```bash
-motus run ./bin/Debug/net8.0/MyTests.dll --perf-budget
+motus run ./bin/Debug/net10.0/MyTests.dll --perf-budget
 ```
 
 Or in `motus.config.json`:
@@ -179,16 +179,16 @@ Enable coverage from the CLI with one or more output formats:
 
 ```bash
 # Console summary table
-motus run ./bin/Debug/net8.0/MyTests.dll --coverage console
+motus run ./bin/Debug/net10.0/MyTests.dll --coverage console
 
 # Static HTML report (index + per-file source views with line highlighting)
-motus run ./bin/Debug/net8.0/MyTests.dll --coverage html:./coverage
+motus run ./bin/Debug/net10.0/MyTests.dll --coverage html:./coverage
 
 # Cobertura XML for CI ingestion
-motus run ./bin/Debug/net8.0/MyTests.dll --coverage cobertura:./coverage.xml
+motus run ./bin/Debug/net10.0/MyTests.dll --coverage cobertura:./coverage.xml
 
 # Repeat the flag for multiple formats at once
-motus run ./bin/Debug/net8.0/MyTests.dll --coverage console --coverage html:./coverage
+motus run ./bin/Debug/net10.0/MyTests.dll --coverage console --coverage html:./coverage
 ```
 
 Source-mapped JS bundles are remapped back to original sources automatically when sourcemaps are reachable. Configure thresholds and defaults in `motus.config.json`:
@@ -212,7 +212,7 @@ When a threshold is set and the aggregated run coverage falls below it, the run 
 The browser connection is occasionally dropped under heavy tracing or when sibling targets close mid-command. Use `--retries N` to re-run a failing test up to `N` additional times, but only when the failure is a transient disconnect. Non-transient failures (assertion errors, timeouts) are not retried, so real bugs aren't masked. Pass `--retry-policy flake` to re-run any failure instead.
 
 ```bash
-motus run ./bin/Debug/net8.0/MyTests.dll --retries 2
+motus run ./bin/Debug/net10.0/MyTests.dll --retries 2
 ```
 
 Each retry runs the entire test fresh: new browser context, new browser connection, new test instance. A `[RETRY]` line is logged to stderr for every attempt so flake patterns are visible.
