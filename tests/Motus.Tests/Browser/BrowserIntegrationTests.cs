@@ -66,6 +66,45 @@ public class BrowserIntegrationTests
         await browser.DisposeAsync();
     }
 
+    /// <summary>
+    /// A browser Motus started cannot be left running once Motus lets go of it, so disconnecting
+    /// from one closes it and its process ends.
+    /// </summary>
+    [TestMethod]
+    public async Task DisconnectAsync_OnLaunchedBrowser_EndsTheProcess()
+    {
+        if (!BrowserAvailable())
+        {
+            Assert.Inconclusive("No browser found on this machine.");
+            return;
+        }
+
+        var browser = (Motus.Browser)await MotusLauncher.LaunchAsync(new LaunchOptions { Headless = true });
+        var process = browser.BrowserProcess!;
+        var profile = browser.TempUserDataDir!;
+
+        try
+        {
+            var page = await browser.NewPageAsync();
+            await page.GotoAsync("data:text/html,<p>launched</p>");
+
+            await browser.DisconnectAsync();
+
+            Assert.IsFalse(browser.IsConnected);
+            // A browser that does not leave when asked is killed, and a kill is not instant, so the
+            // exit is waited for briefly rather than read the moment the call returns.
+            Assert.IsTrue(process.WaitForExit(TimeSpan.FromSeconds(10)),
+                "The launched browser was still running after DisconnectAsync.");
+            Assert.AreEqual(0, browser.Contexts.Count);
+        }
+        finally
+        {
+            await browser.DisposeAsync();
+        }
+
+        Assert.IsFalse(Directory.Exists(profile), "The temporary profile outlived disposal.");
+    }
+
     [TestMethod]
     public async Task LaunchAsync_WithProtocolLog_RecordsTrafficAndClosesTheFile()
     {

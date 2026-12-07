@@ -69,6 +69,40 @@ public class FirefoxIntegrationTests
         await browser.DisposeAsync();
     }
 
+    /// <summary>
+    /// Firefox is reached over a WebSocket, so dropping the connection alone would leave it
+    /// running with nothing able to reach it. Disconnecting from a Firefox Motus started closes it.
+    /// </summary>
+    [TestMethod]
+    public async Task Firefox_DisconnectAsync_OnLaunchedBrowser_EndsTheProcess()
+    {
+        if (!FirefoxAvailable())
+        {
+            Assert.Inconclusive("Firefox not found on this machine.");
+            return;
+        }
+
+        var browser = (Motus.Browser)await MotusLauncher.LaunchAsync(
+            new LaunchOptions { Headless = true, Channel = BrowserChannel.Firefox });
+        var process = browser.BrowserProcess!;
+
+        try
+        {
+            await browser.DisconnectAsync();
+
+            Assert.IsFalse(browser.IsConnected);
+
+            // A browser that does not leave when asked is killed, and a kill is not instant, so the
+            // exit is waited for briefly rather than read the moment the call returns.
+            Assert.IsTrue(process.WaitForExit(TimeSpan.FromSeconds(10)),
+                "The launched Firefox was still running after DisconnectAsync.");
+        }
+        finally
+        {
+            await browser.DisposeAsync();
+        }
+    }
+
     [TestMethod]
     public async Task Firefox_NewPage_CanNavigate()
     {

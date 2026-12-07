@@ -91,12 +91,12 @@ Only once every existing target has been wrapped does the event pump start, so i
 | Call | `OwnsProcess: true` | `OwnsProcess: false` |
 |---|---|---|
 | `CloseAsync` | Closes contexts, sends `Browser.close`, waits for the process, kills it if it overstays | Closes contexts Motus created, then drops the transport. `Browser.close` is never sent |
-| `DisconnectAsync` | Drops the transport and leaves the process running | Drops the transport |
+| `DisconnectAsync` | Does what `CloseAsync` does: the browser is closed, never left running | Drops the transport |
 | `DisposeAsync` | Kills the process without the grace period, deletes an owned temp profile | Drops the transport |
 
 An adopted `BrowserContext` carries the same distinction one level down. Closing one releases its pages from Motus and unloads its plugins, but `Target.disposeBrowserContext` is not sent, so windows belonging to whoever is using the browser survive. Page disposal is likewise local: `Page.DisposeAsync` tears down Motus's own state and does not send `Target.closeTarget`.
 
-`DisconnectAsync` exists so intent is visible at the call site. For an attached browser it does what `CloseAsync` does; for a launched one it is the only way to walk away from a browser without ending it.
+`DisconnectAsync` exists so intent is visible at the call site. For an attached browser it does what `CloseAsync` does. A launched browser is always closed, because it cannot be left running for anything to come back to: a browser on a pipe exits when the pipe closes, the Windows job object ends one when the host exits, and no endpoint is exposed to reconnect through. A browser meant to outlive the program is started outside Motus and attached with `ConnectAsync`.
 
 ### When the connection drops
 

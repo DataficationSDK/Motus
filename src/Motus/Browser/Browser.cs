@@ -88,6 +88,17 @@ internal sealed class Browser : IBrowser
 
     public bool OwnsProcess => _ownsProcess;
 
+    /// <summary>
+    /// The browser process, when Motus started it. Null for a browser that was connected to.
+    /// </summary>
+    internal Process? BrowserProcess => _process;
+
+    /// <summary>
+    /// The profile directory Motus created for this browser and removes when it is disposed, or
+    /// null when the caller supplied one or the browser was connected to.
+    /// </summary>
+    internal string? TempUserDataDir => _tempUserDataDir;
+
     public string Version { get; private set; } = string.Empty;
 
     public IReadOnlyList<IBrowserContext> Contexts
@@ -195,6 +206,17 @@ internal sealed class Browser : IBrowser
 
     public async Task DisconnectAsync()
     {
+        // A browser Motus started cannot be left running for anyone to come back to. One on a pipe
+        // exits as soon as the pipe closes, one on Windows is ended by its job object when this
+        // process exits, and no endpoint is exposed for anything to reconnect through. So letting go
+        // of one closes it, the same way on every platform and with every browser, rather than
+        // leaving behind a browser that dies at a time that depends on where it runs.
+        if (_ownsProcess)
+        {
+            await CloseAsync().ConfigureAwait(false);
+            return;
+        }
+
         // Claiming the close flag stops a later CloseAsync from doing anything, and keeps the
         // transport disposal below from being reported as an unexpected loss.
         if (Interlocked.CompareExchange(ref _closedFlag, 1, 0) != 0)
