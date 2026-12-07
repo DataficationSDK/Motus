@@ -24,4 +24,4 @@ These analyzers flag patterns that cause flaky or incorrect browser tests, with 
 dotnet add package Motus.Analyzers
 ```
 
-This package is automatically included when you reference [Motus](https://www.nuget.org/packages/Motus). Direct installation is only needed if you want the analyzers without the full engine.
+The package is a development dependency that holds only the analyzer assembly, so the command adds it with `PrivateAssets="all"`. The rules run when your project builds, nothing is copied into its output, and nothing flows on to projects that reference it. Neither [Motus](https://www.nuget.org/packages/Motus) nor the test framework packages include it: add it to each project you want analyzed. Versions 1.1.0 and earlier packed the assembly as an ordinary library, and referencing them runs no rules.

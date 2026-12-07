@@ -13,15 +13,26 @@
     <Description>Roslyn analyzers and code fixes for Motus-based test projects. Catches common CDP usage mistakes at compile time.</Description>
     <IsRoslynComponent>true</IsRoslynComponent>
     <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    <!-- The compiler only loads analyzers from analyzers/dotnet/cs. A DLL under lib/ is an ordinary
+         compile reference and none of the rules run, so the build output is packed there by hand
+         below and the package has no lib folder at all. -->
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <!-- Roslyn is supplied by the compiler that loads the analyzers, so the package declares no
+         dependencies and never copies compiler assemblies into a consuming project. -->
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <!-- Makes dotnet add package write PrivateAssets="all", so the analyzers stay with the project
+         that asked for them and do not flow on to its consumers. -->
+    <DevelopmentDependency>true</DevelopmentDependency>
   </PropertyGroup>
 
   <ItemGroup>
     <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="$(TargetPath)" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.12.0" />
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="4.12.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.12.0" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="4.12.0" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
