@@ -46,6 +46,7 @@ public sealed class TestDiscovery : IAsyncDisposable
 {
     private readonly List<TestHostClient> _hosts = [];
     private readonly List<string> _failedAssemblies = [];
+    private readonly List<string> _emptyAssemblies = [];
 
     /// <summary>
     /// The assemblies passed to <see cref="DiscoverAsync"/> that could not be loaded, or whose test
@@ -54,9 +55,23 @@ public sealed class TestDiscovery : IAsyncDisposable
     public IReadOnlyList<string> FailedAssemblies => _failedAssemblies;
 
     /// <summary>
+    /// The assemblies passed to <see cref="DiscoverAsync"/> without a filter that hold no test the
+    /// runners can run. <c>motus run</c> fails the run for them, so that a suite it cannot read
+    /// never passes by running nothing.
+    /// </summary>
+    public IReadOnlyList<string> EmptyAssemblies => _emptyAssemblies;
+
+    /// <summary>
+    /// True when <see cref="DiscoverAsync"/> was given a filter that matches no test in any of the
+    /// assemblies it could load. <c>motus run</c> fails the run for it.
+    /// </summary>
+    public bool FilterMatchedNothing { get; private set; }
+
+    /// <summary>
     /// The tests in <paramref name="assemblyPaths"/> whose full name contains <paramref name="filter"/>,
     /// ignoring case. An assembly that cannot be loaded is reported on standard error, skipped, and
-    /// listed in <see cref="FailedAssemblies"/>.
+    /// listed in <see cref="FailedAssemblies"/>. Finding nothing to run is reported there too: see
+    /// <see cref="EmptyAssemblies"/> and <see cref="FilterMatchedNothing"/>.
     /// </summary>
     public async Task<List<DiscoveredTest>> DiscoverAsync(string[] assemblyPaths, string? filter, CancellationToken cancellationToken = default)
     {
@@ -74,6 +89,14 @@ public sealed class TestDiscovery : IAsyncDisposable
                 if (discovery.Tests.Count == 0)
                 {
                     await host.DisposeAsync();
+
+                    // With a filter, an assembly with nothing that matches is expected.
+                    if (filter is null)
+                    {
+                        Console.Error.WriteLine($"No tests found in {fullPath}: it has no MSTest, NUnit or xUnit test that motus run can run.");
+                        _emptyAssemblies.Add(fullPath);
+                    }
+
                     continue;
                 }
 
@@ -98,6 +121,12 @@ public sealed class TestDiscovery : IAsyncDisposable
                 if (host is not null)
                     await host.DisposeAsync();
             }
+        }
+
+        if (filter is not null && tests.Count == 0 && _failedAssemblies.Count == 0)
+        {
+            Console.Error.WriteLine($"No test matches the filter '{filter}'.");
+            FilterMatchedNothing = true;
         }
 
         return tests;

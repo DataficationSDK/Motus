@@ -168,6 +168,8 @@ The base class handles all lifecycle hooks automatically.
 | `[TearDown]` | Saves or discards the trace; closes the context. |
 | `[OneTimeTearDown]` | Disposes the browser. |
 
+`motus run` and the visual runner run these hooks as NUnit does: on one instance of the fixture, with the one-time hooks before its first test and after its last. They run the tests of one fixture one after another, even when it is marked `[Parallelizable]`, while separate fixtures still run side by side. See [How tests run](../reference/cli.md#motus-run).
+
 ### Virtual overrides
 
 | Override | Default |
@@ -231,6 +233,8 @@ public class HomePageTests : IClassFixture<BrowserContextFixture>
 ```
 
 There is no collection to declare and no `[Collection]` attribute to add.
+
+`motus run` and the visual runner run `[Fact]` tests as xUnit 2 does, building each test class with its class fixtures, its collection's fixtures and an `ITestOutputHelper`, and running the tests of one collection one after another. They do not run `[Theory]` tests, and they do not support xUnit v3 or assembly-level `[CollectionBehavior]` settings; run such suites with `dotnet test`. See [How tests run](../reference/cli.md#motus-run).
 
 ### Browser lifecycle
 

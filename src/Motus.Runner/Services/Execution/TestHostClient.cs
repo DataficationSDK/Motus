@@ -135,17 +135,18 @@ internal sealed class TestHostClient : ITestAssemblyHost
             reply.Tests ?? []);
     }
 
-    public Task<TestHostFailure?> InitializeAsync(CancellationToken cancellationToken = default)
+    public Task<TestHostFailure?> InitializeAsync(IReadOnlyCollection<string>? plannedTestIds = null, CancellationToken cancellationToken = default)
     {
         lock (_initializeLock)
-            return _initialize ??= InitializeOnceAsync();
+            return _initialize ??= InitializeOnceAsync(plannedTestIds);
     }
 
-    private async Task<TestHostFailure?> InitializeOnceAsync()
+    private async Task<TestHostFailure?> InitializeOnceAsync(IReadOnlyCollection<string>? plannedTestIds)
     {
         try
         {
-            var reply = await RequestAsync(new TestHostMessage { Type = TestHostMessageTypes.Initialize }, CancellationToken.None);
+            var request = new TestHostMessage { Type = TestHostMessageTypes.Initialize, PlannedTestIds = plannedTestIds?.ToList() };
+            var reply = await RequestAsync(request, CancellationToken.None);
             return reply.Failure;
         }
         catch (TestHostException ex)

@@ -131,7 +131,7 @@ internal static class TestHostServer
                         _ = Task.Run(async () => Reply(message, new TestHostMessage
                         {
                             Type = TestHostMessageTypes.Initialized,
-                            Failure = await Host.InitializeAsync(),
+                            Failure = await Host.InitializeAsync(message.PlannedTestIds),
                         }));
                         break;
 

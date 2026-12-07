@@ -252,9 +252,13 @@ public static class RunCommand
                     $"Error: {discovery.FailedAssemblies.Count} test assembly(ies) could not be loaded: {string.Join(", ", discovery.FailedAssemblies)}");
             }
 
+            // So does a run that found nothing to run: an assembly with no test the runners can run,
+            // or a filter that matches no test in any assembly. Discovery has said which.
             return (runResult.Failed > 0
                 || runResult.CoverageThresholdsFailed
                 || discovery.FailedAssemblies.Count > 0
+                || discovery.EmptyAssemblies.Count > 0
+                || discovery.FilterMatchedNothing
                 || (failOnFlaky && runResult.Flaky > 0)) ? 1 : 0;
         });
 

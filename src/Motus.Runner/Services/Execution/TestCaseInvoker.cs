@@ -30,6 +30,13 @@ internal static class TestCaseInvoker
     /// <param name="onCleanupFailure">Told about each cleanup method or <c>Dispose</c> that throws.
     /// Cleanup failures do not fail the test.</param>
     /// <param name="cancellationToken">Cancels the token MSTest tests read from their <c>TestContext</c>.</param>
+    /// <param name="createInstance">Builds or hands over the test instance, for a class whose framework
+    /// does not build it with a parameterless constructor or a <c>TestContext</c>: an NUnit fixture
+    /// whose tests share one instance, or an xUnit class that takes its fixtures. A failure fails the test.</param>
+    /// <param name="disposeInstance">False when the instance outlives the test, as a shared NUnit
+    /// fixture does, so that the test does not dispose it.</param>
+    /// <param name="onOutcome">Told how the test ended, null when it passed, before its cleanup
+    /// methods run, so that a framework's context can show the outcome to them.</param>
     public static async Task<TestCaseRunResult> RunAsync(
         Type testClass,
         MethodInfo testMethod,
@@ -37,7 +44,10 @@ internal static class TestCaseInvoker
         string? displayName,
         Func<Task>? beforeInstance = null,
         Action<Exception>? onCleanupFailure = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<Task<object>>? createInstance = null,
+        bool disposeInstance = true,
+        Action<Exception?>? onOutcome = null)
     {
         var testCase = new TestCaseContext(testClass, testMethod, displayName, arguments);
         using var cancellation = cancellationToken.Register(() => testCase.CancellationTokenSource.Cancel());
@@ -60,12 +70,15 @@ internal static class TestCaseInvoker
             if (contextType is not null)
                 context = MSTestContextFactory.TryCreate(contextType, testCase);
 
-            instance = CreateInstance(testClass, context);
+            instance = createInstance is not null ? await createInstance() : CreateInstance(testClass, context);
             if (context is not null)
             {
                 AssignTestContext(instance, context);
                 MSTestContextFactory.SetCurrent(contextType!, context);
             }
+
+            // xUnit's IAsyncLifetime, which a test class uses for setup it has to await.
+            await InitializeLifetimeAsync(instance);
 
             // [TestInitialize] / NUnit [SetUp], base class first
             await RunInstanceHooksAsync(instance, testClass, "TestInitializeAttribute", baseFirst: true);
@@ -88,6 +101,8 @@ internal static class TestCaseInvoker
         {
             sw.Stop();
 
+            onOutcome?.Invoke(failure);
+
             if (instance is not null)
             {
                 // [TestCleanup] / NUnit [TearDown], derived class first so that a derived cleanup
@@ -98,10 +113,8 @@ internal static class TestCaseInvoker
 
                 try
                 {
-                    if (instance is IAsyncDisposable asyncDisposable)
-                        await asyncDisposable.DisposeAsync();
-                    else if (instance is IDisposable disposable)
-                        disposable.Dispose();
+                    if (disposeInstance)
+                        await DisposeInstanceAsync(instance);
                 }
                 catch (Exception ex)
                 {
@@ -137,16 +150,57 @@ internal static class TestCaseInvoker
     }
 
     /// <summary>
+    /// Calls xUnit's <c>IAsyncLifetime.InitializeAsync</c> on <paramref name="instance"/>, a test class
+    /// or a fixture, when it has one.
+    /// </summary>
+    internal static Task InitializeLifetimeAsync(object instance)
+        => AsyncLifetimeOf(instance) is { } lifetime
+            ? InvokeAsync(lifetime.GetMethod("InitializeAsync")!, instance, null)
+            : Task.CompletedTask;
+
+    /// <summary>
+    /// Disposes <paramref name="instance"/>, a test class or a fixture, the way its framework does:
+    /// xUnit's <c>IAsyncLifetime.DisposeAsync</c> and then <c>Dispose</c>, otherwise
+    /// <c>DisposeAsync</c> or <c>Dispose</c>.
+    /// </summary>
+    internal static async Task DisposeInstanceAsync(object instance)
+    {
+        if (AsyncLifetimeOf(instance) is { } lifetime)
+        {
+            await InvokeAsync(lifetime.GetMethod("DisposeAsync")!, instance, null);
+            (instance as IDisposable)?.Dispose();
+        }
+        else if (instance is IAsyncDisposable asyncDisposable)
+        {
+            await asyncDisposable.DisposeAsync();
+        }
+        else if (instance is IDisposable disposable)
+        {
+            disposable.Dispose();
+        }
+    }
+
+    // xUnit 2's IAsyncLifetime, which is neither IDisposable nor IAsyncDisposable.
+    private static Type? AsyncLifetimeOf(object instance)
+        => instance.GetType().GetInterfaces().FirstOrDefault(i => i.FullName == "Xunit.IAsyncLifetime");
+
+    /// <summary>
     /// The methods carrying <paramref name="attributeName"/> on <paramref name="testClass"/> and its
     /// base classes: base class first when <paramref name="baseFirst"/>, derived class first otherwise.
+    /// With <paramref name="includeStatic"/>, static methods are among them, as NUnit's one-time
+    /// setup and teardown can be either.
     /// </summary>
-    internal static List<MethodInfo> GetInstanceHooks(Type testClass, string attributeName, bool baseFirst)
+    internal static List<MethodInfo> GetInstanceHooks(Type testClass, string attributeName, bool baseFirst, bool includeStatic = false)
     {
+        var flags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+        if (includeStatic)
+            flags |= BindingFlags.Static;
+
         // GetMethods with FlattenHierarchy does not guarantee ordering, so walk the hierarchy.
         var levels = new List<IEnumerable<MethodInfo>>();
         for (var type = testClass; type is not null && type != typeof(object); type = type.BaseType)
         {
-            levels.Add(type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            levels.Add(type.GetMethods(flags)
                 .Where(m => m.GetCustomAttributes(true).Any(a => a.GetType().Name == attributeName)));
         }
 
@@ -262,14 +316,14 @@ internal static class TestCaseInvoker
         }
     }
 
-    private static async Task InvokeAsync(MethodInfo method, object? instance, object?[]? args)
+    internal static async Task InvokeAsync(MethodInfo method, object? instance, object?[]? args)
     {
         var result = method.Invoke(instance, args);
         if (result is Task task)
             await task;
     }
 
-    private static Exception Unwrap(Exception ex)
+    internal static Exception Unwrap(Exception ex)
     {
         while (ex is TargetInvocationException { InnerException: { } inner })
             ex = inner;

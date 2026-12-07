@@ -63,6 +63,9 @@ internal sealed class TestHostMessage
     public TestHostFailure? Failure { get; set; }
 
     public TimelineEntryMessage? Entry { get; set; }
+
+    /// <summary>The ids of the tests a run will ask for, sent with <see cref="TestHostMessageTypes.Initialize"/>.</summary>
+    public List<string>? PlannedTestIds { get; set; }
 }
 
 /// <summary>

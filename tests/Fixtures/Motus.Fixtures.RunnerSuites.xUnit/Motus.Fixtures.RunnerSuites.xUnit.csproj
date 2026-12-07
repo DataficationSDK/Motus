@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- An xUnit suite that motus run has to run as xUnit does: a test class instance per test,
+       class and collection fixtures, IAsyncLifetime and ITestOutputHelper. Run through motus run
+       by the runner's tests in Motus.Cli.Tests (RunnerSuitesTests), not by dotnet test, since some
+       of its tests fail on purpose. Each test writes what ran to the file named by
+       MOTUS_RUNNER_SUITES_LOG, when it is set, so those tests can check the order. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+</Project>

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Text.Json;
 
 namespace Motus.Runner.Services.Execution;
 
@@ -13,6 +14,8 @@ internal sealed class InProcessTestHost : ITestAssemblyHost
     private readonly Assembly _assembly;
     private readonly ConcurrentDictionary<string, DiscoveredTestCase> _cases = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Type, bool> _initializedClasses = new();
+    private readonly ConcurrentDictionary<Type, bool> _nunitClasses = new();
+    private readonly SharedTestClasses _sharedClasses;
     private readonly Action<string> _log;
     private int _initialized;
 
@@ -21,6 +24,7 @@ internal sealed class InProcessTestHost : ITestAssemblyHost
     {
         _assembly = assembly;
         _log = log ?? (_ => { });
+        _sharedClasses = new SharedTestClasses(assembly, _log);
         if (cases is not null)
         {
             foreach (var testCase in cases)
@@ -28,10 +32,13 @@ internal sealed class InProcessTestHost : ITestAssemblyHost
         }
     }
 
-    public async Task<TestHostFailure?> InitializeAsync(CancellationToken cancellationToken = default)
+    public async Task<TestHostFailure?> InitializeAsync(IReadOnlyCollection<string>? plannedTestIds = null, CancellationToken cancellationToken = default)
     {
         if (Interlocked.Exchange(ref _initialized, 1) != 0)
             return null;
+
+        if (plannedTestIds is not null)
+            _sharedClasses.Plan(plannedTestIds.Select(id => _cases.GetValueOrDefault(id)).OfType<DiscoveredTestCase>());
 
         try
         {
@@ -94,26 +101,53 @@ internal sealed class InProcessTestHost : ITestAssemblyHost
     /// <summary>Runs <paramref name="testCase"/> once, collecting what the sinks gathered while it ran.</summary>
     public async Task<TestCaseReport> RunAsync(DiscoveredTestCase testCase, CancellationToken cancellationToken = default)
     {
-        MotusInterop.BeginCollecting();
+        // The tests of an NUnit fixture share its instance, and those of an xUnit collection its
+        // fixtures, so they run one at a time.
+        var shared = _sharedClasses.For(testCase.TestClass);
+        if (shared is not null)
+            await shared.Gate.WaitAsync(CancellationToken.None);
 
-        var run = await TestCaseInvoker.RunAsync(
-            testCase.TestClass,
-            testCase.TestMethod,
-            testCase.Arguments,
-            DisplayNameOf(testCase),
-            beforeInstance: async () =>
-            {
-                // Run [ClassInitialize] / [OneTimeSetUp] once per class, before its first test
-                if (_initializedClasses.TryAdd(testCase.TestClass, true))
+        TestCaseRunResult run;
+        JsonElement? violations, metrics, coverage;
+        NUnitTestContext? nunitContext = null;
+        try
+        {
+            // An NUnit test reads its name and, in [TearDown], its outcome from NUnit's TestContext.
+            if (_nunitClasses.GetOrAdd(testCase.TestClass, type => TestCaseDiscovery.KindOf(type) == TestClassKind.NUnit))
+                nunitContext = NUnitTestContext.TryEnter(testCase.TestClass, testCase.TestMethod);
+
+            MotusInterop.BeginCollecting();
+
+            run = await TestCaseInvoker.RunAsync(
+                testCase.TestClass,
+                testCase.TestMethod,
+                testCase.Arguments,
+                DisplayNameOf(testCase),
+                beforeInstance: shared is not null ? null : async () =>
                 {
-                    await RunStaticLifecycleMethodsAsync(testCase.TestClass, "ClassInitializeAttribute");
-                    await RunStaticLifecycleMethodsAsync(testCase.TestClass, "OneTimeSetUpAttribute");
-                }
-            },
-            onCleanupFailure: ex => _log($"TestCleanup failed for {testCase.FullName}: {ex.Message}"),
-            cancellationToken: cancellationToken);
+                    // Run [ClassInitialize] / [OneTimeSetUp] once per class, before its first test
+                    if (_initializedClasses.TryAdd(testCase.TestClass, true))
+                    {
+                        await RunStaticLifecycleMethodsAsync(testCase.TestClass, "ClassInitializeAttribute");
+                        await RunStaticLifecycleMethodsAsync(testCase.TestClass, "OneTimeSetUpAttribute");
+                    }
+                },
+                onCleanupFailure: ex => _log($"TestCleanup failed for {testCase.FullName}: {ex.Message}"),
+                cancellationToken: cancellationToken,
+                createInstance: shared is null ? null : shared.CreateInstanceAsync,
+                disposeInstance: shared?.DisposesInstance ?? true,
+                onOutcome: nunitContext is null ? null : nunitContext.SetOutcome);
 
-        var (violations, metrics, coverage) = MotusInterop.EndCollecting();
+            (violations, metrics, coverage) = MotusInterop.EndCollecting();
+
+            if (shared is not null)
+                await _sharedClasses.CompleteAsync(shared, testCase);
+        }
+        finally
+        {
+            nunitContext?.Dispose();
+            shared?.Gate.Release();
+        }
 
         return new TestCaseReport(
             testCase.FullName,
@@ -129,6 +163,10 @@ internal sealed class InProcessTestHost : ITestAssemblyHost
 
     public async Task CleanupAsync(CancellationToken cancellationToken = default)
     {
+        // Tear down the NUnit fixtures and xUnit fixtures still set up: all of them when the run
+        // did not say which tests it would ask for.
+        await _sharedClasses.CleanupAsync();
+
         // Run [ClassCleanup] / [OneTimeTearDown] for each class that ran a test
         foreach (var type in _initializedClasses.Keys.ToList())
         {
