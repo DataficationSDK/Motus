@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json;
 using Motus.Abstractions;
 
 namespace Motus.Tests.Browser;
@@ -13,6 +14,13 @@ namespace Motus.Tests.Browser;
 /// The browser under test is started here rather than through Motus, because ownership is the
 /// point. A browser handed over by <c>LaunchAsync</c> would be owned, and the distinction these
 /// tests exist to pin would not be real.
+///
+/// It is started on a page of the tests' own and is not handed to a test until that page has
+/// loaded. A browser answers on its debugging port before its first tab has gone anywhere, and a
+/// tab taken over in that gap is not one that was already in use: it has no address to report
+/// until its first navigation lands, and whatever is run in it is discarded when that happens.
+/// How long the gap lasts depends on how busy the machine is, so a test that connected inside it
+/// passed or failed by the speed of the runner.
 /// </remarks>
 [TestClass]
 [TestCategory("Integration")]
@@ -20,6 +28,13 @@ public class BrowserAttachIntegrationTests
 {
     private static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan SettleTimeout = TimeSpan.FromSeconds(10);
+
+    // The page the browser is started on. The title is what shows it has loaded: the browser lists
+    // a tab under its address from the moment the navigation is asked for, and under its title
+    // only once the document is there. Written with its escapes in place, so that the address the
+    // browser reports back is this string whatever it does about the characters underneath.
+    private const string StartTitle = "motus-attach-test";
+    private const string StartUrl = "data:text/html,%3Ctitle%3E" + StartTitle + "%3C/title%3E";
 
     private Process? _process;
     private string? _userDataDir;
@@ -60,6 +75,8 @@ public class BrowserAttachIntegrationTests
         foreach (var arg in ChromiumArgs.Build(new LaunchOptions { Headless = true }, _userDataDir, _port))
             psi.ArgumentList.Add(arg);
 
+        psi.ArgumentList.Add(StartUrl);
+
         _process = Process.Start(psi);
         Assert.IsNotNull(_process, "The browser process did not start.");
 
@@ -67,6 +84,7 @@ public class BrowserAttachIntegrationTests
         BrowserOutputDrain.Start(_process.StandardOutput, _process.StandardError);
 
         await new CdpEndpointPoller().WaitForEndpointAsync(_port, StartupTimeout, CancellationToken.None);
+        await WaitForStartPageAsync();
     }
 
     [TestCleanup]
@@ -120,7 +138,7 @@ public class BrowserAttachIntegrationTests
 
         // A page taken over mid-life has already navigated, so nothing replays its frame tree.
         // Without seeding it the main frame is missing and this reads as empty.
-        Assert.IsFalse(string.IsNullOrEmpty(page.Url), "The adopted page reported no URL.");
+        Assert.AreEqual(StartUrl, page.Url, "The adopted page did not report the page it was on.");
         Assert.IsNotNull(page.MainFrame);
     }
 
@@ -319,6 +337,45 @@ public class BrowserAttachIntegrationTests
         }
 
         return condition();
+    }
+
+    /// <summary>
+    /// Waits until the browser lists its first tab under the start page's title, which is when
+    /// that page has loaded and the tab has stopped moving.
+    /// </summary>
+    private async Task WaitForStartPageAsync()
+    {
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+        var deadline = DateTime.UtcNow + StartupTimeout;
+        var listed = "nothing";
+
+        while (DateTime.UtcNow < deadline)
+        {
+            try
+            {
+                listed = await client.GetStringAsync($"{HttpEndpoint}/json/list");
+
+                using var targets = JsonDocument.Parse(listed);
+                foreach (var target in targets.RootElement.EnumerateArray())
+                {
+                    if (target.TryGetProperty("type", out var type) && type.GetString() == "page"
+                        && target.TryGetProperty("title", out var title) && title.GetString() == StartTitle)
+                    {
+                        return;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+            {
+                // Not answering yet, or cut off mid-answer. Asked again below.
+            }
+
+            await Task.Delay(50);
+        }
+
+        Assert.Fail(
+            $"The browser never finished loading the page it was started on within {StartupTimeout.TotalSeconds}s. "
+            + $"It last listed: {listed}");
     }
 
     private async Task<bool> EndpointAnswersAsync()
