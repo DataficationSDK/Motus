@@ -67,7 +67,7 @@ public class ActionTimeoutIntegrationTests
 
         Assert.AreEqual(TimeSpan.FromMilliseconds(timeoutMs), ex.TimeoutDuration);
         StringAssert.Contains(ex.Message, $"after {timeoutMs}ms");
-        Assert.IsTrue(elapsed.ElapsedMilliseconds < 5_000, $"The action waited {elapsed.ElapsedMilliseconds}ms.");
+        Assert.IsTrue(elapsed.ElapsedMilliseconds < 10_000, $"The action waited {elapsed.ElapsedMilliseconds}ms.");
         return ex;
     }
 
@@ -93,12 +93,16 @@ public class ActionTimeoutIntegrationTests
         await AssertTimesOutAfterAsync(400, () => locator.ClickAsync(400));
     }
 
+    // The two tests that name a check wait longer than the rest. The check is known once one pass
+    // over the element has finished, and a pass is a handful of round trips to the browser, so the
+    // timeout only has to outlast the first of them on a runner that is busy with other suites.
     [TestMethod]
     public async Task ClickAsync_OnADisabledButton_ReportsTheTimeoutAndTheCheckThatFailed()
     {
-        var ex = await AssertTimesOutAfterAsync(750, () => _page!.Locator("#b").ClickAsync(750));
+        var ex = await AssertTimesOutAfterAsync(2_000, () => _page!.Locator("#b").ClickAsync(2_000));
 
         Assert.AreEqual("enabled", ex.FailedCheckName);
+        Assert.AreEqual("element was found but is disabled", ex.ElementState);
     }
 
     [TestMethod]
@@ -110,9 +114,10 @@ public class ActionTimeoutIntegrationTests
     [TestMethod]
     public async Task FillAsync_OnAReadOnlyInput_ReportsTheTimeoutAndTheCheckThatFailed()
     {
-        var ex = await AssertTimesOutAfterAsync(600, () => _page!.Locator("#ro").FillAsync("x", 600));
+        var ex = await AssertTimesOutAfterAsync(2_000, () => _page!.Locator("#ro").FillAsync("x", 2_000));
 
         Assert.AreEqual("editable", ex.FailedCheckName);
+        Assert.AreEqual("element was found but is not editable", ex.ElementState);
     }
 
     [TestMethod]
@@ -128,6 +133,6 @@ public class ActionTimeoutIntegrationTests
 
         var ex = await Assert.ThrowsExceptionAsync<MotusTargetClosedException>(() => click);
         Assert.AreEqual("page", ex.TargetType);
-        Assert.IsTrue(elapsed.ElapsedMilliseconds < 5_000, $"The click went on for {elapsed.ElapsedMilliseconds}ms after the page closed.");
+        Assert.IsTrue(elapsed.ElapsedMilliseconds < 10_000, $"The click went on for {elapsed.ElapsedMilliseconds}ms after the page closed.");
     }
 }

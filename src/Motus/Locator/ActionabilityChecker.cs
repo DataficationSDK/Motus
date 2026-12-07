@@ -45,16 +45,14 @@ internal static class ActionabilityChecker
         Func<string, CancellationToken, Task<bool>>? scrollIntoView = null,
         string? description = null)
     {
-        string lastCheckName = "resolve";
-        string? lastCheckDetail = null;
+        var progress = new CheckProgress();
 
         try
         {
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
-                lastCheckName = "resolve";
-                lastCheckDetail = null;
+                progress.Begin(Check.Resolve);
 
                 string objectId;
                 try
@@ -64,6 +62,7 @@ internal static class ActionabilityChecker
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) when (ex is InvalidOperationException or MotusSelectorException)
                 {
+                    progress.Fail(null);
                     await Task.Delay(PollingIntervalMs, ct).ConfigureAwait(false);
                     continue;
                 }
@@ -73,37 +72,33 @@ internal static class ActionabilityChecker
                     if (flags == ActionabilityFlags.None)
                         return objectId;
 
-                    lastCheckName = "visible";
-                    lastCheckDetail = null;
+                    progress.Begin(Check.Visible);
                     if (flags.HasFlag(ActionabilityFlags.Visible) && !await IsVisibleAsync(session, objectId, ct).ConfigureAwait(false))
                     {
-                        lastCheckDetail = "element was found but is not visible (display:none, visibility:hidden, zero size, or opacity:0)";
+                        progress.Fail("element was found but is not visible (display:none, visibility:hidden, zero size, or opacity:0)");
                         await Task.Delay(PollingIntervalMs, ct).ConfigureAwait(false);
                         continue;
                     }
 
-                    lastCheckName = "enabled";
-                    lastCheckDetail = null;
+                    progress.Begin(Check.Enabled);
                     if (flags.HasFlag(ActionabilityFlags.Enabled) && !await IsEnabledAsync(session, objectId, ct).ConfigureAwait(false))
                     {
-                        lastCheckDetail = "element was found but is disabled";
+                        progress.Fail("element was found but is disabled");
                         await Task.Delay(PollingIntervalMs, ct).ConfigureAwait(false);
                         continue;
                     }
 
-                    lastCheckName = "editable";
-                    lastCheckDetail = null;
+                    progress.Begin(Check.Editable);
                     if (flags.HasFlag(ActionabilityFlags.Editable) && !await IsEditableAsync(session, objectId, ct).ConfigureAwait(false))
                     {
-                        lastCheckDetail = "element was found but is not editable";
+                        progress.Fail("element was found but is not editable");
                         await Task.Delay(PollingIntervalMs, ct).ConfigureAwait(false);
                         continue;
                     }
 
                     // Scrolled on every pass rather than once up front, because the layout can move
                     // while an earlier check is waiting and take the element back out of view.
-                    lastCheckName = "scrollIntoView";
-                    lastCheckDetail = null;
+                    progress.Begin(Check.ScrollIntoView);
                     if (flags.HasFlag(ActionabilityFlags.ScrollIntoView))
                     {
                         if (scrollIntoView is null)
@@ -112,34 +107,32 @@ internal static class ActionabilityChecker
                         }
                         else if (!await scrollIntoView(objectId, ct).ConfigureAwait(false))
                         {
-                            lastCheckDetail = "element was scrolled toward the viewport but its center is still outside it";
+                            progress.Fail("element was scrolled toward the viewport but its center is still outside it");
                             await Task.Delay(PollingIntervalMs, ct).ConfigureAwait(false);
                             continue;
                         }
                     }
 
-                    lastCheckName = "stable";
-                    lastCheckDetail = null;
+                    progress.Begin(Check.Stable);
                     if (flags.HasFlag(ActionabilityFlags.Stable))
                     {
                         var stableResult = await MeasureStabilityAsync(session, objectId, ct).ConfigureAwait(false);
                         if (!stableResult.IsStable)
                         {
-                            lastCheckDetail = $"element was located but kept drifting (last measured drift: {stableResult.Drift:F1}px across x/y/width/height over 50ms)";
+                            progress.Fail($"element was located but kept drifting (last measured drift: {stableResult.Drift:F1}px across x/y/width/height over 50ms)");
                             await Task.Delay(PollingIntervalMs, ct).ConfigureAwait(false);
                             continue;
                         }
                     }
 
-                    lastCheckName = "receivesEvents";
-                    lastCheckDetail = null;
+                    progress.Begin(Check.ReceivesEvents);
                     if (flags.HasFlag(ActionabilityFlags.ReceivesEvents))
                     {
                         var hitsTarget = await ReceivesEventsAsync(session, objectId, ct).ConfigureAwait(false);
                         if (!hitsTarget)
                         {
                             var coveringTag = await GetCoveringElementInfoAsync(session, objectId, ct).ConfigureAwait(false);
-                            lastCheckDetail = $"element was found but is covered at its center point by <{coveringTag}> which intercepts pointer events";
+                            progress.Fail($"element was found but is covered at its center point by <{coveringTag}> which intercepts pointer events");
                             await Task.Delay(PollingIntervalMs, ct).ConfigureAwait(false);
                             continue;
                         }
@@ -168,15 +161,79 @@ internal static class ActionabilityChecker
             // The exception's Selector stays the selector the locator started from; the message names
             // the whole chain when there is more to it than that.
             var message = description is null || description == selector
-                ? $"Actionability check '{lastCheckName}' timed out after {timeout.TotalMilliseconds}ms for selector '{selector}'."
-                : $"Actionability check '{lastCheckName}' timed out after {timeout.TotalMilliseconds}ms for {description}.";
-            if (lastCheckDetail is not null)
-                message += $" {lastCheckDetail}";
+                ? $"Actionability check '{progress.Name}' timed out after {timeout.TotalMilliseconds}ms for selector '{selector}'."
+                : $"Actionability check '{progress.Name}' timed out after {timeout.TotalMilliseconds}ms for {description}.";
+            if (progress.Detail is not null)
+                message += $" {progress.Detail}";
 
             throw new ActionTimeoutException(
-                selector, lastCheckName, elementState: lastCheckDetail, pageUrl: page.Url,
+                selector, progress.Name, elementState: progress.Detail, pageUrl: page.Url,
                 timeoutDuration: timeout,
                 message: message);
+        }
+    }
+
+    // The checks in the order a pass runs them.
+    internal enum Check
+    {
+        Resolve,
+        Visible,
+        Enabled,
+        Editable,
+        ScrollIntoView,
+        Stable,
+        ReceivesEvents,
+    }
+
+    /// <summary>
+    /// Follows the wait from pass to pass, to say which check a timeout is down to.
+    /// </summary>
+    /// <remarks>
+    /// A check that fails sends the wait back to find the element again, so when the time runs
+    /// out the pass in flight is usually on an earlier check than the one the element keeps
+    /// failing. Naming the check in flight would blame finding the element, or its visibility,
+    /// for a button that is plainly found, visible and disabled, and which of them was named
+    /// would depend on the instant the clock ran out. So a failed check stays the answer until
+    /// a later pass gets past it, and the check in flight is named only when nothing has failed
+    /// that the wait has not since got past.
+    /// </remarks>
+    internal sealed class CheckProgress
+    {
+        private Check _inFlight = Check.Resolve;
+        private Check? _failed;
+        private string? _failedDetail;
+
+        /// <summary>The check a timeout now is down to, under the name it is reported by.</summary>
+        internal string Name => (_failed ?? _inFlight) switch
+        {
+            Check.Resolve => "resolve",
+            Check.Visible => "visible",
+            Check.Enabled => "enabled",
+            Check.Editable => "editable",
+            Check.ScrollIntoView => "scrollIntoView",
+            Check.Stable => "stable",
+            _ => "receivesEvents",
+        };
+
+        /// <summary>What the failed check found, when it found something worth saying.</summary>
+        internal string? Detail => _failed is null ? null : _failedDetail;
+
+        internal void Begin(Check check)
+        {
+            _inFlight = check;
+
+            // Starting a later check means this pass got past the one that failed before.
+            if (_failed is { } failed && check > failed)
+            {
+                _failed = null;
+                _failedDetail = null;
+            }
+        }
+
+        internal void Fail(string? detail)
+        {
+            _failed = _inFlight;
+            _failedDetail = detail;
         }
     }
 

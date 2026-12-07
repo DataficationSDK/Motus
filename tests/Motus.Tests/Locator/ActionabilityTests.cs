@@ -477,4 +477,116 @@ public class ActionabilityTests
 
         Assert.AreEqual(TimeSpan.FromMilliseconds(200), ex.TimeoutDuration);
     }
+
+    // --- the check a timeout names ---
+
+    /// <summary>
+    /// A disabled button fails the same check on every pass, and each pass starts by finding the
+    /// button again. The time can run out during that, and the timeout still has to say the button
+    /// was disabled rather than that it was being looked for.
+    /// </summary>
+    [TestMethod]
+    public async Task Timeout_WhileFindingTheElementAgain_NamesTheCheckThatFailed()
+    {
+        var page = await CreatePageAsync();
+        var locator = page.Locator("#btn");
+
+        // One whole pass: found, visible, disabled. Nothing is answered after that, so the second
+        // pass is still finding the element when the time runs out.
+        var id = 9;
+        QueueStrategyResolve(ref id, "btn-1");
+        _socket.QueueResponse($@"{{""id"": {id++}, ""sessionId"": ""session-1"", ""result"": {{""result"": {{""type"": ""boolean"", ""value"": true}}}}}}");
+        _socket.QueueResponse($@"{{""id"": {id++}, ""sessionId"": ""session-1"", ""result"": {{""result"": {{""type"": ""boolean"", ""value"": false}}}}}}");
+
+        var ex = await Assert.ThrowsExceptionAsync<ActionTimeoutException>(() => locator.ClickAsync(timeout: 400));
+
+        Assert.AreEqual("enabled", ex.FailedCheckName);
+        Assert.AreEqual("element was found but is disabled", ex.ElementState);
+        StringAssert.Contains(ex.Message, "Actionability check 'enabled' timed out after 400ms");
+        StringAssert.Contains(ex.Message, "element was found but is disabled");
+    }
+
+    [TestMethod]
+    public void CheckProgress_WithNothingFailed_NamesTheCheckInFlight()
+    {
+        var progress = new ActionabilityChecker.CheckProgress();
+        Assert.AreEqual("resolve", progress.Name);
+
+        progress.Begin(ActionabilityChecker.Check.Resolve);
+        progress.Begin(ActionabilityChecker.Check.Visible);
+
+        Assert.AreEqual("visible", progress.Name);
+        Assert.IsNull(progress.Detail);
+    }
+
+    [TestMethod]
+    public void CheckProgress_AFailedCheckStaysNamed_UntilAPassGetsPastIt()
+    {
+        var progress = new ActionabilityChecker.CheckProgress();
+        progress.Begin(ActionabilityChecker.Check.Resolve);
+        progress.Begin(ActionabilityChecker.Check.Visible);
+        progress.Begin(ActionabilityChecker.Check.Enabled);
+        progress.Fail("element was found but is disabled");
+
+        // The next pass, on each check up to and including the one that failed.
+        foreach (var check in new[]
+                 {
+                     ActionabilityChecker.Check.Resolve,
+                     ActionabilityChecker.Check.Visible,
+                     ActionabilityChecker.Check.Enabled,
+                 })
+        {
+            progress.Begin(check);
+
+            Assert.AreEqual("enabled", progress.Name, $"while the next pass was on {check}");
+            Assert.AreEqual("element was found but is disabled", progress.Detail, $"while the next pass was on {check}");
+        }
+
+        // The button is enabled this time, so the pass moves on and the old failure is history.
+        progress.Begin(ActionabilityChecker.Check.Editable);
+
+        Assert.AreEqual("editable", progress.Name);
+        Assert.IsNull(progress.Detail);
+    }
+
+    [TestMethod]
+    public void CheckProgress_AnEarlierCheckFailingLater_TakesOver()
+    {
+        var progress = new ActionabilityChecker.CheckProgress();
+        progress.Begin(ActionabilityChecker.Check.Resolve);
+        progress.Begin(ActionabilityChecker.Check.Visible);
+        progress.Begin(ActionabilityChecker.Check.Enabled);
+        progress.Fail("element was found but is disabled");
+
+        // The element is gone by the next pass, which is now what stands in the way.
+        progress.Begin(ActionabilityChecker.Check.Resolve);
+        progress.Fail(null);
+
+        Assert.AreEqual("resolve", progress.Name);
+        Assert.IsNull(progress.Detail);
+    }
+
+    [TestMethod]
+    public void CheckProgress_ReportsEachCheckUnderItsName()
+    {
+        var names = new (ActionabilityChecker.Check Check, string Name)[]
+        {
+            (ActionabilityChecker.Check.Resolve, "resolve"),
+            (ActionabilityChecker.Check.Visible, "visible"),
+            (ActionabilityChecker.Check.Enabled, "enabled"),
+            (ActionabilityChecker.Check.Editable, "editable"),
+            (ActionabilityChecker.Check.ScrollIntoView, "scrollIntoView"),
+            (ActionabilityChecker.Check.Stable, "stable"),
+            (ActionabilityChecker.Check.ReceivesEvents, "receivesEvents"),
+        };
+
+        foreach (var (check, name) in names)
+        {
+            var progress = new ActionabilityChecker.CheckProgress();
+
+            progress.Begin(check);
+
+            Assert.AreEqual(name, progress.Name);
+        }
+    }
 }
