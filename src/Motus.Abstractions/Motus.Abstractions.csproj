@@ -20,6 +20,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- PluginHost reads the factories registered through PluginDiscovery. -->
+    <InternalsVisibleTo Include="Motus" />
+    <InternalsVisibleTo Include="Motus.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Motus.Codegen\Motus.Codegen.csproj"
                       ReferenceOutputAssembly="false"
                       OutputItemType="None" />

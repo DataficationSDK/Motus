@@ -30,8 +30,8 @@ internal sealed class PluginHost
             _plugins.Add(plugin);
         }
 
-        // 2. Get auto-discovered plugins via bridge
-        var discovered = PluginDiscovery.Factory?.Invoke() ?? [];
+        // 2. Get auto-discovered plugins from every registry that registered with the bridge
+        var discovered = PluginDiscovery.CreatePlugins();
 
         // 3. Get manually registered plugins
         var manual = options.Plugins ?? [];
