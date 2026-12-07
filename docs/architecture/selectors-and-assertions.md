@@ -277,7 +277,7 @@ When an assertion fails (either after timeout or immediately for response assert
 
 ## Wait Conditions
 
-`IWaitCondition` defines a custom named condition for use with the `WaitForAsync` API.
+`IWaitCondition` defines a custom named condition that a test waits for with `IPage.WaitForConditionAsync`.
 
 ```csharp
 public interface IWaitCondition
@@ -287,7 +287,7 @@ public interface IWaitCondition
 }
 ```
 
-`ConditionName` is the string used in wait expressions, for example `"animation-complete"`. `EvaluateAsync` is called repeatedly on a polling interval until it returns `true` or the configured timeout elapses. Passing `null` for `options` causes the engine to use its default polling interval and timeout.
+`ConditionName` is the name passed to `WaitForConditionAsync`, for example `"animation-complete"`. `EvaluateAsync` is called repeatedly on a polling interval until it returns `true` or the configured timeout elapses. Passing `null` for `options` causes the engine to use its default polling interval and timeout.
 
 Custom conditions are registered with the plugin system alongside custom selector strategies, following the same registry pattern.
 

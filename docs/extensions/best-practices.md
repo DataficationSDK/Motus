@@ -65,7 +65,7 @@ public Task BeforeNavigationAsync(IPage page, string url)
 
 ## Error Handling
 
-**Never throw from lifecycle hook methods.** The engine catches exceptions thrown by user plugins and logs them, but the calling action is not retried. A throw from `BeforeNavigationAsync` does not block the navigation; the exception is silently discarded after logging. Relying on a throw to signal failure is therefore ineffective and may mask the real error. Catch problems inside your hook and log them explicitly with `IMotusLogger`.
+**Never throw from lifecycle hook methods.** The engine catches exceptions thrown by user plugins and logs them as errors under the `motus.plugins` category, but the calling action is not retried. A throw from `BeforeNavigationAsync` does not block the navigation; the exception is discarded after logging. Relying on a throw to signal failure is therefore ineffective and may mask the real error. Catch problems inside your hook and log them explicitly with `IMotusLogger`.
 
 ```csharp
 // Good: catch and log within the hook body
@@ -90,9 +90,9 @@ public async Task BeforeNavigationAsync(IPage page, string url)
 }
 ```
 
-**The same pattern applies to reporters.** `ReporterCollection` wraps every dispatch call in a `try { } catch { }` block (see `FireOnTestEndAsync` and all sibling methods). Exceptions thrown by reporters are silently discarded to ensure that one broken reporter cannot prevent other reporters from receiving events. Log errors inside your reporter methods rather than surfacing them as exceptions.
+**The same pattern applies to reporters.** `ReporterCollection` catches every exception a reporter throws (see `FireOnTestEndAsync` and all sibling methods). For a reporter registered by a plugin, the exception is logged as an error under the `motus.plugins` category and then discarded, so that one broken reporter cannot prevent other reporters from receiving events. Log errors inside your reporter methods rather than surfacing them as exceptions.
 
-**Exceptions during `OnLoadedAsync` cause the plugin to be skipped.** Built-in plugins (the selector engine, accessibility rules) are loaded before user plugins and are not subject to exception swallowing; they propagate immediately. User plugins that throw from `OnLoadedAsync` are silently skipped and never added to the loaded list. During development, add diagnostic logging at the start of `OnLoadedAsync` to confirm the plugin reached initialization.
+**Exceptions during `OnLoadedAsync` cause the plugin to be skipped.** Built-in plugins (the selector engine, accessibility rules) are loaded before user plugins and are not subject to exception swallowing; they propagate immediately. User plugins that throw from `OnLoadedAsync` are skipped and never added to the loaded list, and the exception is logged as an error under the `motus.plugins` category. During development, add diagnostic logging at the start of `OnLoadedAsync` to confirm the plugin reached initialization.
 
 **Exceptions during `OnUnloadedAsync` are swallowed.** The engine catches and discards errors from `OnUnloadedAsync` so that a failing plugin cannot block cleanup of the remaining plugins. Do not rely on `OnUnloadedAsync` to propagate errors; use logging instead.
 
@@ -174,7 +174,7 @@ public sealed class NoAutoplayRule : IAccessibilityRule
 
 ## Logging
 
-**Use `IPluginContext.CreateLogger`, not `Console.WriteLine`.** Motus routes `IMotusLogger` output through the configured logging pipeline, which may include structured sinks, log-level filtering, and test run correlation. Console output bypasses all of this and is difficult to distinguish from the application under test's own output.
+**Use `IPluginContext.CreateLogger`, not `Console.WriteLine`.** Motus sends `IMotusLogger` output to `LaunchOptions.LogSink`, where the test project decides what happens to it: forward it to its own logging, filter it by category or level, or drop it. Without a sink, warnings and errors are written to the standard error stream, one line each with their category, and informational messages are dropped. Console output bypasses all of this and is difficult to distinguish from the application under test's own output.
 
 ```csharp
 // Good: routed through the Motus logging pipeline

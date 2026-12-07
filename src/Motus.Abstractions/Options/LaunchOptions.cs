@@ -71,4 +71,15 @@ public sealed record LaunchOptions
     /// environment variable names a destination.
     /// </summary>
     public ProtocolLogOptions? ProtocolLog { get; init; }
+
+    /// <summary>
+    /// Receives every message written to a logger from <see cref="IPluginContext.CreateLogger"/>,
+    /// by plugins and by the engine. When null, warnings and errors are written to the standard
+    /// error stream, one line each with their category, and informational messages are dropped.
+    /// </summary>
+    /// <remarks>
+    /// Called on the thread that logged the message, which may be any thread. An exception it
+    /// throws is ignored, so that logging can never fail the code that logged.
+    /// </remarks>
+    public Action<MotusLogEntry>? LogSink { get; init; }
 }

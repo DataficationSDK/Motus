@@ -187,7 +187,7 @@ public Task OnLoadedAsync(IPluginContext context)
 }
 ```
 
-You can register multiple implementations of the same extension type. The engine invokes all registered lifecycle hooks in registration order, and all reporters receive the same events simultaneously.
+You can register multiple implementations of the same extension type. The engine invokes all registered lifecycle hooks in registration order, and every reporter registered on a browser context receives that context's events in registration order. A reporter registered by a plugin hears about the test running in its context, not about the run as a whole; see [Reporters registered by a plugin](plugin-interfaces.md#reporters-registered-by-a-plugin).
 
 For logging within your plugin, call `context.CreateLogger(categoryName)` to get a scoped `IMotusLogger`:
 
@@ -200,6 +200,15 @@ public Task OnLoadedAsync(IPluginContext context)
     context.RegisterLifecycleHook(new NavigationLifecycleHook(_logger));
     return Task.CompletedTask;
 }
+```
+
+Each message goes to `LaunchOptions.LogSink` as a `MotusLogEntry` carrying the category, the level, the message and any exception. Without a sink, warnings and errors are written to the standard error stream, one line each with their category, and informational messages are dropped. To see everything a plugin logs, set a sink when you launch the browser:
+
+```csharp
+var options = new LaunchOptions
+{
+    LogSink = entry => Console.WriteLine($"[{entry.Level}] {entry.Category}: {entry.Message}"),
+};
 ```
 
 ---
@@ -226,14 +235,14 @@ internal sealed class NavigationLifecycleHook : ILifecycleHook
 
     public Task BeforeNavigationAsync(IPage page, string url)
     {
-        _logger.LogInformation("Navigating to {Url}", url);
+        _logger.Log($"Navigating to {url}");
         return Task.CompletedTask;
     }
 
     public Task AfterNavigationAsync(IPage page, IResponse? response)
     {
         var status = response?.Status ?? 0;
-        _logger.LogInformation("Navigation complete. Status: {Status}", status);
+        _logger.Log($"Navigation complete. Status: {status}");
         return Task.CompletedTask;
     }
 
@@ -292,7 +301,7 @@ Build the project, reference the assembly from your test project, and Motus will
 
 **PluginId collisions.** If two plugins share the same `PluginId`, only the first one encountered is loaded. Manual registrations in `LaunchOptions.Plugins` are processed before auto-discovered plugins, so a manual instance always wins.
 
-**Load failures are swallowed.** If `OnLoadedAsync` throws, the plugin is skipped and the engine continues. During development, wrap your registration logic in a try/catch and log the exception so failures are visible.
+**Load failures are logged.** If `OnLoadedAsync` throws, the plugin is skipped, the engine continues, and the exception is logged as an error under the `motus.plugins` category: to `LaunchOptions.LogSink` when one is set, otherwise to the standard error stream.
 
 **Unload order.** Plugins are unloaded in reverse registration order. `OnUnloadedAsync` exceptions are swallowed to ensure all plugins get a chance to clean up.
 

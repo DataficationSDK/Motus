@@ -76,7 +76,7 @@ internal sealed class AccessibilityAuditHook : IPlugin, ILifecycleHook
         // dispatch to plugin-registered reporters on the BrowserContext.
         if (result.Violations is { Count: > 0 })
         {
-            var testInfo = new TestInfo("accessibility-audit", "motus");
+            var testInfo = _context.ReporterTestInfo;
             foreach (var violation in result.Violations)
             {
                 AccessibilityViolationSink.Add(violation);

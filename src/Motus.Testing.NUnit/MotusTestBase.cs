@@ -106,6 +106,7 @@ public abstract class MotusTestBase
             // NUnit's test name carries the arguments of a parameterized case, which keeps the
             // artifacts of one case apart from those of the next.
             var testName = testMethodName ?? TestContext.CurrentContext.Test.Name;
+            await TestReporting.TestStartedAsync(context, GetType(), testName);
             test.FailureTracing = new FailureTracing(
                 string.IsNullOrEmpty(testName) ? GetType().Name : $"{GetType().Name}.{testName}");
             await test.FailureTracing.StartIfEnabledAsync(context);
@@ -151,6 +152,8 @@ public abstract class MotusTestBase
                 await test.FailureTracing.StopAsync(test.Context, testFailed);
                 ReportFailureArtifacts(test.FailureTracing);
             }
+
+            await TestReporting.TestEndedAsync(test.Context, !testFailed, TestContext.CurrentContext.Result.Message, TestContext.CurrentContext.Result.StackTrace);
         }
         catch (Exception)
         {

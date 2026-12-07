@@ -507,6 +507,26 @@ public interface IPage : IAsyncDisposable
     /// <param name="timeout">The time to wait in milliseconds.</param>
     Task WaitForTimeoutAsync(double timeout);
 
+    /// <summary>
+    /// Waits for a wait condition that a plugin registered with
+    /// <see cref="IPluginContext.RegisterWaitCondition"/> to be satisfied on this page.
+    /// </summary>
+    /// <remarks>
+    /// The condition's <see cref="IWaitCondition.EvaluateAsync"/> is called with this page and
+    /// <paramref name="options"/> every <see cref="WaitConditionOptions.PollingInterval"/>
+    /// milliseconds (default 100) until it returns true. An exception it throws counts as not yet
+    /// satisfied, and polling goes on.
+    /// </remarks>
+    /// <param name="conditionName">The condition's <see cref="IWaitCondition.ConditionName"/>.</param>
+    /// <param name="options">Timeout and polling interval. Null waits up to 30 seconds, polling every 100 milliseconds.</param>
+    /// <exception cref="ArgumentException">No condition with that name is registered on this page's context.</exception>
+    /// <exception cref="WaitTimeoutException">
+    /// The condition was not satisfied in time. When the last evaluation threw, that exception is
+    /// the inner exception.
+    /// </exception>
+    /// <exception cref="MotusTargetClosedException">The page was closed before the condition was satisfied.</exception>
+    Task WaitForConditionAsync(string conditionName, WaitConditionOptions? options = null);
+
     // --- Screenshots ---
 
     /// <summary>

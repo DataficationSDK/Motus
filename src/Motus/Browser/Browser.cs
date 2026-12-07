@@ -99,6 +99,9 @@ internal sealed class Browser : IBrowser
     /// </summary>
     internal string? TempUserDataDir => _tempUserDataDir;
 
+    /// <summary>Where the loggers of this browser's contexts send their messages.</summary>
+    internal Action<MotusLogEntry>? LogSink => _launchOptions.LogSink;
+
     public string Version { get; private set; } = string.Empty;
 
     public IReadOnlyList<IBrowserContext> Contexts

@@ -258,6 +258,70 @@ internal sealed partial class Page
     public async Task WaitForTimeoutAsync(double timeout) =>
         await Task.Delay(TimeSpan.FromMilliseconds(timeout), _pageCts.Token).ConfigureAwait(false);
 
+    public async Task WaitForConditionAsync(string conditionName, WaitConditionOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(conditionName);
+
+        var condition = _context.GetWaitCondition(conditionName);
+        if (condition is null)
+        {
+            var registered = _context.WaitConditionNames;
+            throw new ArgumentException(
+                $"No wait condition named '{conditionName}' is registered on this page's context. "
+                + (registered.Count == 0
+                    ? "No wait conditions are registered."
+                    : $"Registered conditions: {string.Join(", ", registered.Select(n => $"'{n}'"))}."),
+                nameof(conditionName));
+        }
+
+        var timeoutMs = options?.Timeout ?? (int)ActionabilityChecker.DefaultTimeoutMs;
+        var intervalMs = options?.PollingInterval ?? ActionabilityChecker.PollingIntervalMs;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_pageCts.Token);
+        cts.CancelAfter(TimeSpan.FromMilliseconds(timeoutMs));
+
+        // What the last evaluation threw, kept so that a timeout can say why the condition never
+        // held rather than only that it did not.
+        Exception? lastError = null;
+        try
+        {
+            while (true)
+            {
+                cts.Token.ThrowIfCancellationRequested();
+                try
+                {
+                    // WaitAsync holds an evaluation that never returns to the timeout.
+                    if (await condition.EvaluateAsync(this, options).WaitAsync(cts.Token).ConfigureAwait(false))
+                        return;
+                    lastError = null;
+                }
+                catch (Exception ex)
+                {
+                    // Once the wait is over, by timeout or by the page closing, whatever the
+                    // evaluation threw follows from that, and the handlers below say which it was.
+                    cts.Token.ThrowIfCancellationRequested();
+                    lastError = ex;
+                }
+
+                await Task.Delay(intervalMs, cts.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (_pageCts.IsCancellationRequested)
+        {
+            throw new MotusTargetClosedException("page", _targetId,
+                $"The page was closed while waiting for condition '{conditionName}'.");
+        }
+        catch (OperationCanceledException)
+        {
+            throw new WaitTimeoutException(
+                condition: conditionName,
+                timeoutDuration: TimeSpan.FromMilliseconds(timeoutMs),
+                lastEvaluatedValue: null,
+                message: $"WaitForConditionAsync('{conditionName}') timed out after {timeoutMs}ms."
+                    + (lastError is null ? string.Empty : $" The last evaluation threw {lastError.GetType().Name}: {lastError.Message}"),
+                innerException: lastError);
+        }
+    }
+
     private Task CreateLifecycleWaiter(WaitUntil waitUntil, TimeSpan timeout)
     {
         if (waitUntil == WaitUntil.NetworkIdle)

@@ -76,7 +76,7 @@ public sealed class DataTestIdStrategy : ISelectorStrategy
 
 ### Lifecycle Notes
 
-All methods are called from the engine's internal dispatch loop. Implementations must not block the calling thread for extended periods; use `async`/`await` for any I/O. Exceptions thrown from hook methods are caught and logged by the engine but do not fail the running test. Thread safety is the implementor's responsibility when state is shared between hook invocations.
+All methods are called from the engine's internal dispatch loop. Implementations must not block the calling thread for extended periods; use `async`/`await` for any I/O. Exceptions thrown from hook methods are caught and logged by the engine, as errors under the `motus.plugins` category, but do not fail the running test. Thread safety is the implementor's responsibility when state is shared between hook invocations.
 
 `ActionResult` carries the original action name and an optional `Exception`. Hooks can inspect `result.Error` to distinguish success from failure without duplicating try/catch logic.
 
@@ -118,18 +118,18 @@ public sealed class TimingHook : ILifecycleHook
 
 ## IWaitCondition
 
-`IWaitCondition` defines a named condition that can be used with `WaitForAsync`. The engine polls `EvaluateAsync` at the configured interval until it returns `true` or the timeout elapses. Custom conditions let tests wait for application-specific states (animation completion, data loading, WebSocket readiness) without embedding raw JavaScript into test code.
+`IWaitCondition` defines a named condition that a test waits for with `IPage.WaitForConditionAsync`. The engine polls `EvaluateAsync` at the configured interval until it returns `true` or the timeout elapses. Custom conditions let tests wait for application-specific states (animation completion, data loading, WebSocket readiness) without embedding raw JavaScript into test code.
 
 ### Members
 
 | Member | Return Type | Description |
 |---|---|---|
-| `ConditionName` | `string` | The name used in wait expressions (e.g. `"animation-complete"`). |
+| `ConditionName` | `string` | The name passed to `IPage.WaitForConditionAsync` (e.g. `"animation-complete"`). |
 | `EvaluateAsync(IPage page, WaitConditionOptions? options = null)` | `Task<bool>` | Returns `true` when the condition is satisfied. Called repeatedly until `true` or timeout. |
 
 ### Lifecycle Notes
 
-`EvaluateAsync` is called on a polling loop. Each call receives the same `options` instance for the duration of a single `WaitForAsync` call. Returning `false` simply triggers the next poll; throwing an exception aborts the wait and surfaces as a timeout error. `WaitConditionOptions` exposes `Timeout` (ms) and `PollingInterval` (ms); passing `null` lets the engine apply its defaults.
+`page.WaitForConditionAsync(conditionName, options)` looks the name up among the conditions registered on the page's browser context and calls `EvaluateAsync` on a polling loop. Each call receives the page and the same `options` instance for the duration of a single `WaitForConditionAsync` call. Returning `false` or throwing an exception triggers the next poll. When the timeout passes first, the wait throws `WaitTimeoutException`; if the last evaluation threw, that exception is its `InnerException`. Closing the page ends the wait at once with `MotusTargetClosedException`, and a name no plugin registered throws `ArgumentException` that lists the registered names. `WaitConditionOptions` exposes `Timeout` (ms, default 30000) and `PollingInterval` (ms, default 100); passing `null` lets the engine apply its defaults.
 
 ### Example
 
@@ -147,6 +147,12 @@ public sealed class NetworkIdleCondition : IWaitCondition
         return pending == 0;
     }
 }
+```
+
+Once a plugin has registered the condition, a test waits for it by name:
+
+```csharp
+await page.WaitForConditionAsync("network-idle", new WaitConditionOptions { Timeout = 5_000 });
 ```
 
 ---
@@ -177,6 +183,17 @@ public sealed class NetworkIdleCondition : IWaitCondition
 ### Lifecycle Notes
 
 Methods are invoked sequentially per event type; the engine does not parallelize reporter dispatch. Exceptions thrown from reporter methods are caught and logged but do not affect test execution. `OnTestRunEndAsync` is guaranteed to be called even if tests are aborted mid-run.
+
+### Reporters registered by a plugin
+
+A reporter registered with `IPluginContext.RegisterReporter` belongs to one browser context, because plugins are loaded into each context as it is created. It hears about that context and nothing else:
+
+- `OnTestStartAsync` and `OnTestEndAsync` for the test that runs in the context, when the test class derives from the MSTest or NUnit `MotusTestBase`, under `dotnet test` and under `motus run` alike. Those base classes give each test its own context and report through `TestReporting` in `Motus.Testing`; a fixture of your own that gives each test its own context can call `TestReporting.TestStartedAsync` and `TestReporting.TestEndedAsync` the same way. `TestInfo.TestName` is the test class's full name and the method name, and `SuiteName` is the test assembly's name. Under NUnit the `TestResult` carries the failure message and stack trace; MSTest does not make them available, so they are `null`.
+- No test events under the xUnit fixtures, which share one context across a test class and do not see test outcomes.
+- `OnAccessibilityViolationAsync` and `OnPerformanceMetricsCollectedAsync` for the audits and metrics collected in the context, with the `TestInfo` of the test running in it. When no test has been named, `TestName` is the method name `motus run` published, or empty, and `SuiteName` is empty.
+- Never `OnTestRunStartAsync` or `OnTestRunEndAsync`. A context lives for one test, so it cannot see a run begin or end; implement them as no-ops. The reporters `motus run` writes with `--reporter` receive the run events.
+
+A reporter that throws is logged as an error under the `motus.plugins` category and skipped.
 
 ### Example
 
@@ -293,7 +310,7 @@ public sealed class A11yReporter : IReporter, IAccessibilityReporter
 
 ### Lifecycle Notes
 
-`OnPerformanceMetricsCollectedAsync` is called once per test when metrics have been collected (typically after a navigation). It is called before `OnTestEndAsync` for the same test. Exceptions are caught and logged; they do not suppress remaining reporter events.
+The reporters `motus run` writes with `--reporter` receive `OnPerformanceMetricsCollectedAsync` once per test, before `OnTestEndAsync` for the same test. A reporter registered by a plugin receives it each time metrics are collected in its context: after every navigation while `CollectAfterNavigation` is on, and when a page closes, which for the test's own page happens after `OnTestEndAsync`. `budgetResult` measures the metrics against the page's `[PerformanceBudget]`, or the budget in `motus.config.json`. Exceptions are caught and logged; they do not suppress remaining reporter events.
 
 ### Example
 
@@ -391,7 +408,7 @@ public sealed class ImageAltTextRule : IAccessibilityRule
 
 ## IMotusLogger
 
-`IMotusLogger` is the structured logging interface for plugin diagnostics. It is intentionally minimal so that the `Motus.Abstractions` package remains dependency-free. Obtain an instance by calling `IPluginContext.CreateLogger(string categoryName)` during plugin initialization; the engine routes log output to the configured sink (console, file, or external provider).
+`IMotusLogger` is the structured logging interface for plugin diagnostics. It is intentionally minimal so that the `Motus.Abstractions` package remains dependency-free. Obtain an instance by calling `IPluginContext.CreateLogger(string categoryName)` during plugin initialization. Each message goes to `LaunchOptions.LogSink` as a `MotusLogEntry` carrying the category, the `MotusLogLevel`, the message and any exception. With no sink set, warnings and errors are written to the standard error stream, one line each with their category, and informational messages are dropped. The engine logs through the same sink, under the `motus.plugins` category, when a plugin's `OnLoadedAsync`, hook or reporter throws.
 
 ### Members
 
@@ -403,7 +420,7 @@ public sealed class ImageAltTextRule : IAccessibilityRule
 
 ### Lifecycle Notes
 
-All three methods are synchronous and safe to call from any thread. The `categoryName` passed to `CreateLogger` scopes log entries so they can be filtered by plugin name. Do not cache `IMotusLogger` instances across plugin reload boundaries; request a fresh instance each time the plugin is initialized.
+All three methods are synchronous, safe to call from any thread, and never throw; a sink that throws costs only that message. The `categoryName` passed to `CreateLogger` is carried on every `MotusLogEntry`, so a sink can filter by plugin name. Do not cache `IMotusLogger` instances across plugin reload boundaries; request a fresh instance each time the plugin is initialized.
 
 ### Example
 
@@ -435,7 +452,7 @@ public sealed class MyPlugin : IMotusPlugin
 | `RegisterSelectorStrategy(ISelectorStrategy strategy)` | `void` | Registers a custom selector strategy. |
 | `RegisterWaitCondition(IWaitCondition condition)` | `void` | Registers a custom wait condition. |
 | `RegisterLifecycleHook(ILifecycleHook hook)` | `void` | Registers a lifecycle hook. |
-| `RegisterReporter(IReporter reporter)` | `void` | Registers a test reporter. Reporters that also implement `IAccessibilityReporter` or `IPerformanceReporter` automatically receive the corresponding events. |
+| `RegisterReporter(IReporter reporter)` | `void` | Registers a test reporter on the browser context. Reporters that also implement `IAccessibilityReporter` or `IPerformanceReporter` automatically receive the corresponding events. See [Reporters registered by a plugin](#reporters-registered-by-a-plugin). |
 | `RegisterAccessibilityRule(IAccessibilityRule rule)` | `void` | Registers a custom accessibility rule that is invoked during accessibility audits. |
 | `CreateLogger(string categoryName)` | `IMotusLogger` | Creates a logger scoped to the given category name. |
 

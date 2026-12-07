@@ -289,7 +289,7 @@ Every point of extensibility is an interface registered through `IPluginContext`
 |-----------|-------------|
 | `ISelectorStrategy` | Resolve elements and generate selectors for a custom prefix (e.g. `data-testid=`) |
 | `ILifecycleHook` | Intercept navigation, actions, page create/close, console messages, and errors |
-| `IWaitCondition` | Define named wait conditions for use with `WaitForAsync` |
+| `IWaitCondition` | Define named wait conditions for use with `IPage.WaitForConditionAsync` |
 | `IReporter` | Receive test run events for custom reporting (multiple reporters run simultaneously) |
 | `IAccessibilityRule` | Define custom WCAG accessibility rules evaluated against the browser's accessibility tree |
 | `IAccessibilityReporter` | Opt-in interface for reporters to receive per-violation accessibility events |

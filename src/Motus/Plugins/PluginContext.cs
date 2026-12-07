@@ -25,5 +25,5 @@ internal sealed class PluginContext : IPluginContext
     public void RegisterAccessibilityRule(IAccessibilityRule rule) =>
         _context.AccessibilityRules.Add(rule);
 
-    public IMotusLogger CreateLogger(string categoryName) => NullMotusLogger.Instance;
+    public IMotusLogger CreateLogger(string categoryName) => _context.CreateLogger(categoryName);
 }

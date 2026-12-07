@@ -435,6 +435,7 @@ The merge checks are per-property:
 | `Accessibility` | `AccessibilityOptions?` | `null` | Accessibility audit hook configuration. Disabled when `null`. |
 | `Performance` | `PerformanceOptions?` | `null` | Performance metrics collector configuration. Disabled when `null`. |
 | `ProtocolLog` | `ProtocolLogOptions?` | `null` | Protocol log configuration. Disabled when `null`, unless `MOTUS_PROTOCOL_LOG` names a destination. Also on `ConnectOptions`. |
+| `LogSink` | `Action<MotusLogEntry>?` | `null` | Receives every message written to a plugin's `IMotusLogger`, and the errors the engine logs when a plugin throws. When `null`, warnings and errors go to the standard error stream and informational messages are dropped. |
 
 ### Default browser arguments
 
