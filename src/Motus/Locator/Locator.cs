@@ -243,11 +243,15 @@ internal sealed class Locator : ILocator
 
     // --- Timeout Helper ---
 
+    // The timeout an action runs under: the one given to the call, else the locator's, else the
+    // default. An action that waits passes it on as well, so a timeout reports what it ran with.
+    private TimeSpan ActionTimeout(double? methodTimeout) =>
+        TimeSpan.FromMilliseconds(methodTimeout ?? _defaultTimeout ?? ActionabilityChecker.DefaultTimeoutMs);
+
     private CancellationTokenSource BuildActionCts(double? methodTimeout)
     {
-        var ms = methodTimeout ?? _defaultTimeout ?? ActionabilityChecker.DefaultTimeoutMs;
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_page.PageLifetimeToken);
-        cts.CancelAfter(TimeSpan.FromMilliseconds(ms));
+        cts.CancelAfter(ActionTimeout(methodTimeout));
         return cts;
     }
 
@@ -949,7 +953,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 PointerActionFlags,
-                _selector, cts.Token, ScrollIntoViewAsync, Description).ConfigureAwait(false);
+                _selector, ActionTimeout(timeout), cts.Token, ScrollIntoViewAsync, Description).ConfigureAwait(false);
             var box = await GetBoundingBoxOrThrowAsync(objectId, cts.Token).ConfigureAwait(false);
             await _page.Mouse.ClickAsync(box.X + box.Width / 2, box.Y + box.Height / 2, options).ConfigureAwait(false);
         }).ConfigureAwait(false);
@@ -963,7 +967,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 PointerActionFlags,
-                _selector, cts.Token, ScrollIntoViewAsync, Description).ConfigureAwait(false);
+                _selector, ActionTimeout(timeout), cts.Token, ScrollIntoViewAsync, Description).ConfigureAwait(false);
             var box = await GetBoundingBoxOrThrowAsync(objectId, cts.Token).ConfigureAwait(false);
             await _page.Mouse.DblClickAsync(box.X + box.Width / 2, box.Y + box.Height / 2).ConfigureAwait(false);
         }).ConfigureAwait(false);
@@ -977,7 +981,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 ActionabilityFlags.Visible | ActionabilityFlags.Enabled | ActionabilityFlags.Editable,
-                _selector, cts.Token, description: Description).ConfigureAwait(false);
+                _selector, ActionTimeout(timeout), cts.Token, description: Description).ConfigureAwait(false);
             await EvalOnElementVoidAsync(objectId,
                 """
                 function(value) {
@@ -1000,7 +1004,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 ActionabilityFlags.Visible | ActionabilityFlags.Enabled | ActionabilityFlags.Editable,
-                _selector, cts.Token, description: Description).ConfigureAwait(false);
+                _selector, ActionTimeout(timeout), cts.Token, description: Description).ConfigureAwait(false);
             await EvalOnElementVoidAsync(objectId,
                 """
                 function() {
@@ -1021,7 +1025,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 ActionabilityFlags.Visible | ActionabilityFlags.Enabled | ActionabilityFlags.Editable,
-                _selector, cts.Token, description: Description).ConfigureAwait(false);
+                _selector, ActionTimeout(options?.Timeout), cts.Token, description: Description).ConfigureAwait(false);
             await EvalOnElementVoidAsync(objectId, "function() { this.focus(); }", null, cts.Token).ConfigureAwait(false);
             await _page.Keyboard.TypeAsync(text, options).ConfigureAwait(false);
         }).ConfigureAwait(false);
@@ -1035,7 +1039,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 ActionabilityFlags.Visible | ActionabilityFlags.Enabled,
-                _selector, cts.Token, description: Description).ConfigureAwait(false);
+                _selector, ActionTimeout(options?.Timeout), cts.Token, description: Description).ConfigureAwait(false);
             await EvalOnElementVoidAsync(objectId, "function() { this.focus(); }", null, cts.Token).ConfigureAwait(false);
             await _page.Keyboard.PressAsync(key, options).ConfigureAwait(false);
         }).ConfigureAwait(false);
@@ -1090,7 +1094,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 ActionabilityFlags.Visible | ActionabilityFlags.Enabled,
-                _selector, cts.Token, description: Description).ConfigureAwait(false);
+                _selector, ActionTimeout(timeout), cts.Token, description: Description).ConfigureAwait(false);
 
             var (isRadio, isChecked) = await ReadCheckedStateAsync(objectId, cts.Token).ConfigureAwait(false);
             if (isChecked == target)
@@ -1103,7 +1107,7 @@ internal sealed class Locator : ILocator
             objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 PointerActionFlags,
-                _selector, cts.Token, ScrollIntoViewAsync, Description).ConfigureAwait(false);
+                _selector, ActionTimeout(timeout), cts.Token, ScrollIntoViewAsync, Description).ConfigureAwait(false);
 
             var box = await GetBoundingBoxOrThrowAsync(objectId, cts.Token).ConfigureAwait(false);
             await _page.Mouse.ClickAsync(box.X + box.Width / 2, box.Y + box.Height / 2).ConfigureAwait(false);
@@ -1138,7 +1142,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 ActionabilityFlags.Visible | ActionabilityFlags.Enabled,
-                _selector, cts.Token, description: Description).ConfigureAwait(false);
+                _selector, ActionTimeout(timeout), cts.Token, description: Description).ConfigureAwait(false);
             return await EvalOnElementAsync<string[]>(objectId,
                 """
                 function(values) {
@@ -1166,7 +1170,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 ActionabilityFlags.Visible | ActionabilityFlags.Enabled,
-                _selector, cts.Token, description: Description).ConfigureAwait(false);
+                _selector, ActionTimeout(timeout), cts.Token, description: Description).ConfigureAwait(false);
             // The browser stores the paths and reads the bytes lazily, possibly long
             // after this call returns (e.g. a change handler awaiting file.arrayBuffer(),
             // or a framework streaming the file to a server). The backing files must
@@ -1203,7 +1207,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 ActionabilityFlags.Visible | ActionabilityFlags.ScrollIntoView | ActionabilityFlags.Stable | ActionabilityFlags.ReceivesEvents,
-                _selector, cts.Token, ScrollIntoViewAsync, Description).ConfigureAwait(false);
+                _selector, ActionTimeout(timeout), cts.Token, ScrollIntoViewAsync, Description).ConfigureAwait(false);
             var box = await GetBoundingBoxOrThrowAsync(objectId, cts.Token).ConfigureAwait(false);
             await _page.Mouse.MoveAsync(box.X + box.Width / 2, box.Y + box.Height / 2).ConfigureAwait(false);
         }).ConfigureAwait(false);
@@ -1215,7 +1219,7 @@ internal sealed class Locator : ILocator
         var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
             _page, Session, ResolveObjectIdCoreAsync,
             ActionabilityFlags.None,
-            _selector, cts.Token, description: Description).ConfigureAwait(false);
+            _selector, ActionTimeout(timeout), cts.Token, description: Description).ConfigureAwait(false);
         await EvalOnElementVoidAsync(objectId, "function() { this.focus(); }", null, cts.Token).ConfigureAwait(false);
     }
 
@@ -1227,7 +1231,7 @@ internal sealed class Locator : ILocator
             var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
                 _page, Session, ResolveObjectIdCoreAsync,
                 PointerActionFlags,
-                _selector, cts.Token, ScrollIntoViewAsync, Description).ConfigureAwait(false);
+                _selector, ActionTimeout(timeout), cts.Token, ScrollIntoViewAsync, Description).ConfigureAwait(false);
             var box = await GetBoundingBoxOrThrowAsync(objectId, cts.Token).ConfigureAwait(false);
             await _page.Touchscreen.TapAsync(box.X + box.Width / 2, box.Y + box.Height / 2).ConfigureAwait(false);
         }).ConfigureAwait(false);
@@ -1239,7 +1243,7 @@ internal sealed class Locator : ILocator
         var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
             _page, Session, ResolveObjectIdCoreAsync,
             ActionabilityFlags.None,
-            _selector, cts.Token, description: Description).ConfigureAwait(false);
+            _selector, ActionTimeout(timeout), cts.Token, description: Description).ConfigureAwait(false);
         await ScrollIntoViewAsync(objectId, cts.Token).ConfigureAwait(false);
     }
 
@@ -1249,7 +1253,7 @@ internal sealed class Locator : ILocator
         var objectId = await ActionabilityChecker.WaitForActionabilityAsync(
             _page, Session, ResolveObjectIdCoreAsync,
             ActionabilityFlags.Visible,
-            _selector, cts.Token, description: Description).ConfigureAwait(false);
+            _selector, ActionTimeout(null), cts.Token, description: Description).ConfigureAwait(false);
         var box = await GetBoundingBoxOrThrowAsync(objectId, cts.Token).ConfigureAwait(false);
 
         var format = options?.Type == ScreenshotType.Jpeg ? "jpeg" : "png";
