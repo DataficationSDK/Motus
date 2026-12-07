@@ -378,12 +378,20 @@ public interface ILocator
     /// The filter applies where it is written in the chain, to the matches of the chain up to this
     /// call, and a filter added to an already filtered locator applies on top of the earlier one.
     /// <see cref="LocatorOptions.HasText"/> keeps the elements whose text content contains the text.
+    /// <see cref="LocatorOptions.Has"/> keeps the elements that have a descendant the inner locator
+    /// matches, and <see cref="LocatorOptions.HasNot"/> the elements that have none; the inner
+    /// locator is resolved under each element the way a chained <see cref="Locator(string, LocatorOptions?)"/>
+    /// call is. When several are set, an element has to satisfy all of them.
     /// <see cref="LocatorOptions.Timeout"/> sets the default timeout for the locator returned.
     /// <see cref="LocatorOptions.PierceShadow"/> applies to the selector and the chained queries
     /// written so far and to any chained after this call.
     /// </remarks>
     /// <param name="options">Filter options.</param>
     /// <returns>A filtered locator.</returns>
+    /// <exception cref="ArgumentException">
+    /// <see cref="LocatorOptions.Has"/> or <see cref="LocatorOptions.HasNot"/> is a locator from
+    /// another page or frame, or one that Motus did not create.
+    /// </exception>
     ILocator Filter(LocatorOptions? options = null);
 
     /// <summary>
@@ -415,7 +423,8 @@ public interface ILocator
     /// descendant selector, and an ancestor reached from several matches counts once.
     /// </para>
     /// <para>
-    /// The options apply to this call only. <see cref="LocatorOptions.HasText"/> filters the
+    /// The options apply to this call only. <see cref="LocatorOptions.HasText"/>,
+    /// <see cref="LocatorOptions.Has"/> and <see cref="LocatorOptions.HasNot"/> filter the
     /// elements this call finds, not the elements the chain matched before it, and
     /// <see cref="LocatorOptions.PierceShadow"/> decides whether this query walks into shadow
     /// roots; when it is unset the query inherits the setting from the chain before it.
