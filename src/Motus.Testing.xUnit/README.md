@@ -12,6 +12,8 @@ Provides class fixtures for xUnit's parallel execution model. `BrowserContextFix
 dotnet add package Motus.Testing.xUnit
 ```
 
+The package is built for xUnit v2 and depends on `xunit.core` 2.9.3 or later. xUnit v3 (the `xunit.v3` packages) is not supported.
+
 ## Quick Start
 
 ```csharp

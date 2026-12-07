@@ -12,7 +12,7 @@ Motus ships two CLI commands that eliminate the need to write browser test boile
 
 1. **Browser launch.** A headed browser instance is launched (or an existing one is attached to via `--connect`). A new page is opened at the configured viewport size (default 1024x768, adjustable with `--width` and `--height`).
 2. **Script injection.** The `ActionCaptureEngine` registers a DOM binding and injects the recorder script via `AddInitScript` so that the listener survives page navigations automatically. The script is also evaluated immediately on the current page if one is already loaded.
-3. **Event capture.** The `InputStateMachine` receives raw DOM events (mouse, keyboard, form changes) through the binding callback and the CDP session. Navigation events are captured via the `FrameNavigated` page event. Dialog open/close state is tracked across the `Dialog` page event and the `Page.javascriptDialogClosed` CDP event. File chooser activations are captured via the `FileChooser` page event.
+3. **Event capture.** The `InputStateMachine` receives raw DOM events (mouse, keyboard, form changes) through the binding callback and the CDP session. Navigations of the main frame are captured from the page's main-frame navigation event; navigations inside an iframe are not recorded. Dialog open/close state is tracked across the `Dialog` page event and the `Page.javascriptDialogClosed` CDP event. File chooser activations are captured via the `FileChooser` page event.
 4. **Selector inference.** For actions that target a specific element (click, fill, select, check, file upload), the `SelectorInferenceEngine` resolves the element and walks registered selector strategies in priority order until it finds a selector that matches exactly one node in the DOM.
 5. **Code emission.** After `StopAsync` drains the inference pipeline, `CodeEmitter` coalesces consecutive fill actions on the same selector (to handle CDP latency) and emits one line of C# per action using the chosen framework template.
 
@@ -20,10 +20,10 @@ Motus ships two CLI commands that eliminate the need to write browser test boile
 
 | Option | Default | Description |
 |---|---|---|
-| `--url` | _(none)_ | Starting URL to navigate to before recording begins |
+| `--url` | _(none)_ | Starting URL to navigate to. Recording has already started when the page navigates, so the navigation is recorded as a `GotoAsync` step |
 | `--output` | `recorded-test.cs` | Output file path for the generated test code |
 | `--framework` | `mstest` | Test framework (`mstest`, `xunit`, `nunit`) |
-| `--connect` | _(none)_ | WebSocket endpoint of an existing browser (e.g. `ws://localhost:9222`) |
+| `--connect` | _(none)_ | Debugging endpoint of an existing browser: the HTTP endpoint it was started with (e.g. `http://localhost:9222`), or its full browser WebSocket URL (`ws://localhost:9222/devtools/browser/<id>`) |
 | `--selector-priority` | _(none)_ | Comma-separated strategy order, e.g. `data-testid,role,text,css`. A name that matches no strategy stops the recording before it starts. |
 | `--class-name` | `RecordedTest` | Name of the generated test class |
 | `--method-name` | `RecordedScenario` | Name of the generated test method |
@@ -42,6 +42,8 @@ When `--connect` is not provided, the command always launches a headed browser r
 motus record --url https://example.com/login --output tests/LoginTest.cs --framework xunit --class-name LoginTest --method-name CanSignIn
 ```
 
+When you press **Enter**, the command writes the test to `tests/LoginTest.cs` and a selector manifest next to it, `tests/LoginTest.selectors.json`. The manifest records each emitted selector with its source file and line, the page URL it was recorded on, and a fingerprint of the element when one could be taken, and is what [`motus check-selectors`](../reference/cli.md#motus-check-selectors) reads with `--manifest`.
+
 ---
 
 ## Action capture
@@ -50,15 +52,15 @@ The following action types are captured during a recording session:
 
 | Action | Trigger | Emitted as |
 |---|---|---|
-| **Click** | `mousedown` / `click` DOM event | `page.Locator(selector).ClickAsync()` |
-| **Fill** | `input` / `change` DOM event on text inputs and textareas | `page.Locator(selector).FillAsync(value)` |
+| **Click** | `mousedown` followed by `mouseup` within 300 ms and 10 px | `page.Locator(selector).ClickAsync()` |
+| **Fill** | `input` DOM events; consecutive input on a field becomes one fill with the value the field ended with | `page.Locator(selector).FillAsync(value)` |
 | **Select** | `change` on `<select>` elements | `page.Locator(selector).SelectOptionAsync(value)` |
 | **Check / Uncheck** | `change` on checkboxes and radio buttons | `page.Locator(selector).CheckAsync()` or `UncheckAsync()` |
-| **Navigate** | `FrameNavigated` page event | `page.GotoAsync(url)` |
+| **Navigate** | Main-frame navigation | `page.GotoAsync(url)` |
 | **Dialog** | `Dialog` page event + `Page.javascriptDialogClosed` CDP event | `page.Dialog += (_, d) => d.AcceptAsync()` or `d.DismissAsync()` |
 | **File upload** | `FileChooser` page event | `page.Locator(selector).SetInputFilesAsync(...)` |
 | **Scroll** | `wheel` DOM event | `page.Mouse.MoveAsync(x, y)` + `page.Mouse.WheelAsync(dx, dy)` |
-| **Keyboard** | Standalone key press events | `page.Keyboard.PressAsync(key)` |
+| **Keyboard** | `keydown` of a key that does not type a character, such as Enter, Tab, Escape or an arrow key | `page.Keyboard.PressAsync(key)` |
 
 When selector inference fails for an action that requires a selector, the emitter writes a `// TODO:` comment with the coordinates and value so you can supply the selector manually.
 
@@ -108,8 +110,8 @@ The default strategy order can be overridden with `--selector-priority`, with `r
 1. A browser is launched (or connected to) based on the provided options.
 2. For each URL the page is loaded and `WaitForLoadStateAsync(NetworkIdle)` is called before analysis begins.
 3. `PageAnalysisEngine` crawls the DOM, discovers interactive elements, and runs selector inference on each one.
-4. `PomEmitter` converts the list of `DiscoveredElement` records into a partial C# class and writes it to `<ClassName>.g.cs` in the output directory.
-5. Class names are derived from the page URL by `PageClassNameDeriver`.
+4. `PomEmitter` converts the list of `DiscoveredElement` records into a partial C# class and writes it to `<ClassName>.g.cs` in the output directory, together with a selector manifest, `<ClassName>.selectors.json`, that [`motus check-selectors`](../reference/cli.md#motus-check-selectors) reads with `--manifest`.
+5. Class names are derived from the page URL by `PageClassNameDeriver`: the host's segments (without `www`) and then the path's segments, each in PascalCase, followed by `Page`. `https://example.com/login` becomes `ExampleComLoginPage`.
 
 ### CLI options
 
@@ -118,10 +120,10 @@ The default strategy order can be overridden with `--selector-priority`, with `r
 | `url` (argument) | _(none)_ | One or more URLs to analyze (zero or more; optional with `--connect` or `--headed`) |
 | `--output` | `.` | Output directory for generated files |
 | `--namespace` | `Motus.Generated` | Namespace for generated classes |
-| `--selector-priority` | _(none)_ | Comma-separated strategy order, e.g. `testid,role,text,css` |
+| `--selector-priority` | _(none)_ | Comma-separated strategy order by strategy name, e.g. `data-testid,role,text,css`. The built-in names are `data-testid`, `role`, `text`, `css` and `xpath`; strategies left out keep their default order after the ones named |
 | `--timeout` | `30000` | Navigation timeout in milliseconds |
 | `--detect-listeners` | `false` | Run a second analysis pass using `DOMDebugger.getEventListeners` to discover elements with directly-attached JS handlers (vanilla JS, jQuery). React event delegation is not captured. |
-| `--connect` | _(none)_ | WebSocket endpoint of an existing browser. When provided and no URLs are given, the currently active page is analyzed. |
+| `--connect` | _(none)_ | Debugging endpoint of an existing browser: the HTTP endpoint it was started with (e.g. `http://localhost:9222`), or its full browser WebSocket URL (`ws://localhost:9222/devtools/browser/<id>`). When provided and no URLs are given, a page already open in that browser is analyzed. |
 | `--headed` | `false` | Launch a visible browser so you can navigate interactively. The CLI prompts you to press Enter when you are ready for analysis. |
 | `--scope` | _(none)_ | CSS selector to limit element discovery to a container, e.g. `"#login-form"` or `".modal-dialog"` |
 
@@ -131,7 +133,7 @@ Without `--selector-priority`, the order comes from `recorder.selectorPriority` 
 
 When `--headed` is used without URLs, the CLI opens a blank page and waits for you to navigate before prompting for analysis. When `--headed` is combined with URLs, it navigates to each URL and pauses for interaction before analyzing.
 
-When `--connect` is used without URLs, the engine analyzes whichever page tab was most recently active in the connected browser.
+When `--connect` is used without URLs, the engine analyzes the last page listed in the first browser context that has any pages open.
 
 ### Generated output
 
@@ -143,18 +145,18 @@ using Motus.Abstractions;
 
 namespace Motus.Generated;
 
-public partial class LoginPage
+public partial class ExampleComLoginPage
 {
     private readonly IPage _page;
 
-    public LoginPage(IPage page) => _page = page;
+    public ExampleComLoginPage(IPage page) => _page = page;
 
     public Task NavigateAsync() => _page.GotoAsync("https://example.com/login");
 
     // Locators
     public ILocator UsernameInput => _page.Locator("#username");
     public ILocator PasswordInput => _page.Locator("#password");
-    public ILocator SignInButton  => _page.Locator("[data-testid='sign-in']");
+    public ILocator SignInButton => _page.Locator("data-testid=sign-in");
 
     // Form actions
     public async Task SubmitSignInFormAsync(string username, string password)
@@ -257,10 +259,10 @@ The typical workflow when building a new test suite from scratch:
 motus codegen https://myapp.local/login https://myapp.local/dashboard \
     --output tests/Pages \
     --namespace MyApp.Tests.Pages \
-    --selector-priority testid,role,css
+    --selector-priority data-testid,role,css
 ```
 
-This writes `LoginPage.g.cs` and `DashboardPage.g.cs` to `tests/Pages/`.
+This writes `MyappLocalLoginPage.g.cs` and `MyappLocalDashboardPage.g.cs` to `tests/Pages/`, each with its selector manifest (`MyappLocalLoginPage.selectors.json` and `MyappLocalDashboardPage.selectors.json`).
 
 **Step 2 - Record a scenario.**
 
@@ -273,14 +275,14 @@ motus record --url https://myapp.local/login \
     --method-name CanLoginAndReachDashboard
 ```
 
-Interact with the browser. When done, press **Enter**. The recorded steps are written to `tests/LoginFlow.cs`.
+Interact with the browser. When done, press **Enter**. The recorded steps are written to `tests/LoginFlow.cs`, and their selector manifest to `tests/LoginFlow.selectors.json`.
 
 **Step 3 - Refactor the recorded test to use your page objects.**
 
 Replace the raw `page.Locator(...)` calls in the generated test body with calls to the typed page object methods you generated in step 1:
 
 ```csharp
-var loginPage = new LoginPage(page);
+var loginPage = new MyappLocalLoginPage(page);
 await loginPage.NavigateAsync();
 await loginPage.SubmitSignInFormAsync("alice@example.com", "hunter2");
 ```
@@ -292,7 +294,7 @@ await loginPage.SubmitSignInFormAsync("alice@example.com", "hunter2");
 google-chrome --remote-debugging-port=9222
 
 # Analyze whatever page is currently open
-motus codegen --connect ws://localhost:9222 --output tests/Pages --namespace MyApp.Tests.Pages
+motus codegen --connect http://localhost:9222 --output tests/Pages --namespace MyApp.Tests.Pages
 ```
 
 ---

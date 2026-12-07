@@ -30,7 +30,9 @@ This package depends on [Motus](https://www.nuget.org/packages/Motus) and [Motus
 
 ```csharp
 using Motus;
-using Motus.Recorder;
+using Motus.Abstractions;
+using Motus.Recorder.ActionCapture;
+using Motus.Recorder.CodeEmit;
 
 await using var browser = await MotusLauncher.LaunchAsync(new LaunchOptions { Headless = false });
 var page = await browser.NewPageAsync();

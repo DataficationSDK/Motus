@@ -6,17 +6,17 @@ MSTest integration for the [Motus](https://github.com/DataficationSDK/Motus) bro
 
 Provides `MotusTestBase`, a base class that shares a single browser across all tests in the assembly and creates an isolated `IBrowserContext` and `IPage` per test. The browser launches when the first test needs it and closes when the run ends, so no assembly setup is required. Compatible with `[Parallelize]`. Failure tracing is built in and captures a trace ZIP when a test fails, controlled by `motus.config.json` or the `MOTUS_FAILURES_TRACE` environment variable.
 
-`[MotusTestClass]` stands in for `[TestClass]` and runs a test again if the browser goes away underneath it.
+`[MotusTestClass]` stands in for `[TestClass]` and runs a test again if the browser, or a page or frame the test was using, closes underneath it.
 
 ## Installation
 
-For MSTest 4, which `dotnet new mstest` creates:
+For MSTest 4 (4.0.0 or later), which `dotnet new mstest` creates:
 
 ```shell
 dotnet add package Motus.Testing.MSTest.v4
 ```
 
-For MSTest 3:
+For MSTest 3 (3.5.2 or a later 3.x):
 
 ```shell
 dotnet add package Motus.Testing.MSTest
@@ -46,7 +46,7 @@ public class SearchTests : MotusTestBase
 
 ### Recovering from a lost browser
 
-A browser that dies mid-test takes the verdict with it. Nothing was established about the page, and what the run reports is a connection closing rather than anything the test set out to check. `[MotusTestClass]` runs such a test again, against the replacement browser the fixture has already started:
+A browser that dies mid-test takes the verdict with it. Nothing was established about the page, and what the run reports is a connection closing rather than anything the test set out to check. `[MotusTestClass]` runs such a test again, against the replacement browser the fixture has already started. It does the same for a test whose page or frame closed under it:
 
 ```csharp
 [MotusTestClass]                    // one further attempt, the default
@@ -54,11 +54,11 @@ A browser that dies mid-test takes the verdict with it. Nothing was established 
 [MotusTestClass(Retries = 0)]       // none; each test runs once, whatever happens
 ```
 
-Only a lost browser is retried. A failed assertion is a result, and repeating it until it agrees would hide what the suite exists to find. A retry announces itself on standard error as `[RETRY]`, so a test that only passes on a second attempt stays visible.
+Only a closed browser, page or frame is retried. A failed assertion is a result, and repeating it until it agrees would hide what the suite exists to find. A retry announces itself on standard error as `[RETRY]`, so a test that only passes on a second attempt stays visible.
 
 Individual methods can ask for it instead, with `[MotusTestMethod]` in place of `[TestMethod]`.
 
-The `motus run` CLI has the same idea with more reach: `--retries` with `--retry-policy transient` (the default policy, disconnects only) or `flake` (any failure), plus quarantine lists and flake history.
+The `motus run` CLI has the same idea with more reach: `--retries` with `--retry-policy transient` (the default policy: a closed browser, page or frame only) or `flake` (any failure), plus quarantine lists and flake history.
 
 ### Customization
 

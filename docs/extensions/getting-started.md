@@ -34,7 +34,7 @@ Add a reference to `Motus.Abstractions`. This is the only package you need to bu
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Motus.Abstractions" Version="1.0.0" />
+    <PackageReference Include="Motus.Abstractions" Version="*" />
   </ItemGroup>
 
 </Project>
@@ -154,7 +154,7 @@ var options = new LaunchOptions
     ],
 };
 
-await using var browser = await Motus.LaunchAsync(options);
+await using var browser = await MotusLauncher.LaunchAsync(options);
 ```
 
 Manually registered plugins take precedence over auto-discovered plugins. If the same `PluginId` appears in both lists, the manual instance wins. Built-in Motus plugins (selector engine, accessibility rules) are always loaded first and cannot be overridden by user plugins.

@@ -29,13 +29,13 @@ dotnet tool install --global Motus.Cli
 motus install
 ```
 
-`motus install` downloads Chromium by default. To install a different browser:
+`motus install` downloads Chromium by default. Firefox is downloaded on Windows only; on macOS and Linux the command prints how to install it with the system package manager:
 
 ```bash
 motus install --channel firefox
-motus install --channel chrome
-motus install --channel edge
 ```
+
+Chrome and Edge are not downloaded. To test against them, install them on the machine the usual way and set `launch.channel` to `Chrome` or `Edge` (see [Configuration](guides/configuration.md)).
 
 Optionally, add the Roslyn analyzers to catch common mistakes at compile time:
 

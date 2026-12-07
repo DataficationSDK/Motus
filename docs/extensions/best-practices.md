@@ -100,7 +100,7 @@ public async Task BeforeNavigationAsync(IPage page, string url)
 
 ## Dogfooding Principle
 
-Every built-in Motus feature is implemented through the same plugin interfaces that are available to third-party plugins. The engine ships no privileged internal paths for first-party code.
+Built-in Motus features are implemented through the same plugin interfaces that are available to third-party plugins. One internal path exists: while recording, the built-in selector strategies also build their selectors inside the page's event, before the page's own handlers run, which a strategy registered by a plugin cannot do (see [ISelectorStrategy](plugin-interfaces.md#iselectorstrategy)).
 
 **`AccessibilityRulesPlugin`** (`motus.accessibility-rules`) registers all WCAG 2.1 Level A and AA rules by calling `context.RegisterAccessibilityRule(...)` for each rule in `OnLoadedAsync`. It does nothing special that third-party accessibility plugins cannot do. The full list of registered rules (`AltTextAccessibilityRule`, `ColorContrastRule`, `DuplicateIdRule`, and others) is visible in the source and can be used as a reference for writing your own `IAccessibilityRule` implementations.
 
@@ -114,7 +114,7 @@ When you are unsure how to approach a particular pattern, read the built-in impl
 
 The engine loads plugins in two phases and unloads them in reverse order.
 
-**Loading order.** Built-in plugins (`BuiltinSelectorsPlugin`, `AccessibilityRulesPlugin`, `AccessibilityAuditHook`) are loaded first. Manual registrations from `LaunchOptions.Plugins` are merged next, followed by auto-discovered plugins from the source generator. Within each group, plugins are loaded in the order they appear. If two plugins share the same `PluginId`, the first one wins; duplicates are silently skipped.
+**Loading order.** Built-in plugins (`BuiltinSelectorsPlugin`, `AccessibilityRulesPlugin`, `AccessibilityAuditHook`, `PerformanceMetricsCollector`, `CoverageCollector`) are loaded first. Manual registrations from `LaunchOptions.Plugins` are merged next, followed by auto-discovered plugins from the source generator. Within each group, plugins are loaded in the order they appear. If two plugins share the same `PluginId`, the first one wins; duplicates are silently skipped.
 
 **`OnLoadedAsync` is the registration window.** All `IPluginContext` registrations must happen inside `OnLoadedAsync`. The context is not guaranteed to be valid after that call returns. Capture the `IMotusLogger` instance during this call and store it as a field for later use.
 
@@ -224,7 +224,7 @@ public void NoAutoplayRule_ReturnNull_WhenNodeIsNotMedia()
 }
 ```
 
-**Integration test with a real browser for hooks and reporters.** Lifecycle hooks receive `IPage` and `IResponse` instances that are only meaningful in the context of a live CDP session. Use `Motus.LaunchAsync` with `LaunchOptions.Plugins` to load the plugin under test, then drive the browser through the scenario and assert on any side effects (log messages captured, files written, external calls made).
+**Integration test with a real browser for hooks and reporters.** Lifecycle hooks receive `IPage` and `IResponse` instances that are only meaningful in the context of a live CDP session. Use `MotusLauncher.LaunchAsync` with `LaunchOptions.Plugins` to load the plugin under test, then drive the browser through the scenario and assert on any side effects (log messages captured, files written, external calls made).
 
 **Mock `IPluginContext` for load tests.** Verify that `OnLoadedAsync` registers the expected number of strategies, hooks, or rules by providing a test double for `IPluginContext` that records registration calls.
 

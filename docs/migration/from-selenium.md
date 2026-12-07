@@ -106,7 +106,7 @@ element.Click();
 await page.Locator("#submit").ClickAsync();
 ```
 
-Every action in Motus polls until the element satisfies all actionability conditions or the timeout is reached. The default timeout is 30 seconds and can be overridden per-call:
+Every action in Motus polls until the element satisfies the actionability checks that action needs or the timeout is reached; [Action timeouts](../architecture/selectors-and-assertions.md#action-timeouts) lists the checks and what a timeout reports. The default timeout is 30 seconds and can be overridden per-call:
 
 ```csharp
 await page.Locator("#submit").ClickAsync(timeout: 5000);
@@ -199,7 +199,7 @@ var browser = await MotusLauncher.LaunchAsync(new LaunchOptions
 {
     Headless = true,
     Channel = BrowserChannel.Chrome,
-    SlowMo = 50,           // milliseconds between actions, useful for debugging
+    SlowMo = 50,           // milliseconds before each protocol command, useful for debugging
     Args = ["--disable-gpu"]
 });
 
@@ -222,7 +222,7 @@ var page = await context.NewPageAsync();
 | `Headless` | `true` | Run browser without a visible window |
 | `Channel` | null | Browser channel (`Chrome`, `Firefox`, etc.) |
 | `ExecutablePath` | null | Path to a custom browser binary |
-| `SlowMo` | `0` | Delay in milliseconds added after each action |
+| `SlowMo` | `0` | Delay in milliseconds before each protocol command sent to the browser; no effect on Firefox |
 | `Timeout` | `30000` | Maximum milliseconds to wait for browser startup |
 | `Args` | null | Additional command-line arguments |
 | `UserDataDir` | null | Persistent profile directory; temporary profile used if null |
@@ -267,7 +267,7 @@ public class MyTests : MotusTestBase
     [TestMethod]
     public async Task ShouldDisplayWelcomeMessage()
     {
-        await Page.GotoAsync("/home");
+        await Page.GotoAsync("https://localhost:5001/home");
         await Expect.That(Page.GetByRole("heading", "Welcome")).ToBeVisibleAsync();
     }
 }

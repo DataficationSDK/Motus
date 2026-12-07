@@ -4,13 +4,13 @@ Core browser automation engine for the [Motus](https://github.com/DataficationSD
 
 ## Overview
 
-Motus communicates directly with Chromium-based browsers over CDP and Firefox over WebDriver BiDi, with no Node.js sidecar or process boundary. Source-generated protocol bindings enable NativeAOT compatibility. The framework's own features are built on the same public plugin interfaces available to third-party authors.
+Motus communicates directly with Chromium-based browsers over CDP and Firefox over WebDriver BiDi, with no Node.js sidecar or process boundary. Protocol messages are serialized with `System.Text.Json` source generation, which keeps the engine NativeAOT compatible. The framework's own features are built on the same public plugin interfaces available to third-party authors.
 
 ### Features
 
 - **Direct protocol communication** with Chromium (CDP) and Firefox (WebDriver BiDi)
-- **Source-generated protocol bindings** for NativeAOT and trimming support
-- **Plugin system** where all built-in selector strategies, lifecycle hooks, wait conditions, and reporters use the same `IPluginContext` as extensions
+- **Source-generated serialization** of protocol messages for NativeAOT and trimming support
+- **Plugin system** where the built-in selector strategies, accessibility rules, and lifecycle hooks use the same `IPluginContext` as extensions
 - **Browser pool** for parallel test execution with configurable concurrency and proactive replenishment on crash
 - **Health detection** via process monitoring and background heartbeat pings for fast crash and freeze recovery
 - **Automatic browser lifecycle** management including temp profile cleanup

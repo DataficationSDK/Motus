@@ -39,9 +39,9 @@ Run `motus <command> --help` for the options of any one of them.
 ## Common tasks
 
 ```bash
-# Install a browser, pinned to an exact revision for reproducible CI
+# Install Chromium, or pin an exact Chrome for Testing version for reproducible CI
 motus install
-motus install --channel chrome --revision 1421000
+motus install --revision 149.0.7827.156
 
 # Run a suite, filtered, with four workers
 motus run bin/Release/net10.0/MyTests.dll --filter Checkout --workers 4
@@ -53,7 +53,7 @@ motus run bin/Release/net10.0/MyTests.dll --reporter console --reporter junit:re
 motus run bin/Release/net10.0/MyTests.dll --shard 1/4 --reporter junit:results.shard-1.xml
 motus shard merge results.shard-*.xml --output junit:results.xml --expect 4
 
-# Retry a test that lost its browser, and label anything that only passes on a retry
+# Retry any failing test, and label anything that only passes on a retry
 motus run bin/Release/net10.0/MyTests.dll --retries 2 --retry-policy flake --fail-on-flaky
 
 # Collect JS and CSS coverage; repeat the flag for multiple formats

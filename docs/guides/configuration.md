@@ -131,10 +131,10 @@ Controls how the browser process is started.
 
 `channel` selects a browser family and takes whatever version is installed, which is what you want on a desk and not what you want in CI: the stable channel moves underneath the suite, and a run that passed last week can fail this week for reasons no commit explains. Pinning fixes the binary instead.
 
-Install an exact Chromium revision, then point at it:
+Install an exact Chromium revision, named by its Chrome for Testing version, then point at it:
 
 ```bash
-motus install --revision 1421000
+motus install --revision 149.0.7827.156
 motus run bin/Release/net10.0/MyTests.dll
 ```
 
@@ -224,7 +224,7 @@ Controls the built-in accessibility audit hook. When enabled, Motus runs axe-sty
 
 ### `performance` Section
 
-Controls the built-in performance metrics collector and budget thresholds. When enabled, Motus collects Core Web Vitals and supplementary metrics during test execution. Setting metric thresholds activates budget enforcement.
+Controls the built-in performance metrics collector and budget thresholds. When enabled, Motus collects Core Web Vitals and supplementary metrics during test execution. Metric thresholds form the budget that `ToMeetPerformanceBudgetAsync` checks when a test has no `[PerformanceBudget]` attribute, and that reporters evaluate metrics against. Under `motus run`, a test that goes over them fails only when `--perf-budget` is given.
 
 | Property | Type | Default | Description |
 |---|---|---|---|
@@ -266,7 +266,7 @@ A threshold that is `null` is not evaluated at all, so coverage can be collected
 The two halves are configured in different places, which is easy to trip over:
 
 - **Collection and output formats** come from the CLI. `motus run --coverage console` enables the collector for that run and selects the format. Repeat the flag for more than one, for example `--coverage console --coverage html:./coverage`.
-- **Thresholds** come only from `motus.config.json` or the environment. There is no command-line option for them, so a run that should fail below 80% lines needs `coverage.js.lines` in the file.
+- **Thresholds** come only from `motus.config.json`. There is no command-line option or environment variable for them, so a run that should fail below 80% lines needs `coverage.js.lines` in the file.
 
 ```json
 {
@@ -296,7 +296,7 @@ Controls retries, flake detection, and quarantine for `motus run`. See [Flaky Te
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `retryPolicy` | `string` | `transient` | Which failures `retries` re-runs. `transient` re-runs only a lost browser; `flake` re-runs any failure and labels a test that then passes as flaky. |
+| `retryPolicy` | `string` | `transient` | Which failures `retries` re-runs. `transient` re-runs only a test whose browser, page or frame closed under it; `flake` re-runs any failure and labels a test that then passes as flaky. |
 | `retries` | `int` | `0` | Extra attempts for a failing test. Flake detection needs at least 1. |
 | `failOnFlaky` | `bool` | `false` | Exit non-zero when any test is flaky. By default a flaky test passes the run with a warning. |
 | `historyPath` | `string` | `null` | Path to a JSON file accumulating per-test run, failure, and flaky-pass counts across runs. |
@@ -372,7 +372,7 @@ Boolean variables accept `true`, `false`, `1`, or `0` (case-insensitive). Intege
 
 > `MOTUS_PROTOCOL_LOG` is the one variable read on every launch and connect rather than once at startup, so a long-running host such as `motus mcp` picks a change up the next time it connects to a browser. It has no config file key, because a debugging switch is not something to commit.
 
-> Not all config file sections have environment variable coverage. `reporter`, `recorder`, and `performance.collectAfterNavigation` are file-only settings. Use the config file for those.
+> Not all config file sections have environment variable coverage. `reporter`, `recorder`, `context.viewport`, `context.recordVideo`, `accessibility.auditAfterNavigation`, `accessibility.auditAfterActions`, `accessibility.includeWarnings`, `accessibility.skipRules`, `performance.collectAfterNavigation`, and the `coverage.js` and `coverage.css` thresholds are file-only settings. Use the config file for those.
 
 > For `flaky` and `shard`, command-line options on `motus run` are a further layer above environment variables: `--retries`, `--retry-policy`, `--fail-on-flaky`, `--quarantine`, `--flaky-history`, and `--shard` each win over the file and the environment.
 
@@ -400,17 +400,19 @@ motus.config.json  <  environment variables  <  LaunchOptions / ContextOptions (
 
 The merge checks are per-property:
 
-- `Headless` -- the config value is applied only when `options.Headless` is still `true` (the default). If the caller passes `Headless = false`, the config file cannot re-enable it.
-- `Channel` -- applied only when `options.Channel is null`.
-- `SlowMo` -- applied only when `options.SlowMo == 0`.
-- `Timeout` -- applied only when `options.Timeout == 30000` (the default).
-- `Locale` -- applied only when `options.Locale is null`.
-- `ColorScheme` -- applied only when `options.ColorScheme is null`.
-- `IgnoreHTTPSErrors` -- a config value of `true` is applied when `options.IgnoreHTTPSErrors` is `false`. A config value of `false` never overrides a caller-set `true`.
-- `Viewport` -- applied only when `options.Viewport is null`. Both `width` and `height` must be non-null in the config for a viewport to be applied.
+- `Headless`: the config value is applied only when `options.Headless` is still `true` (the default). If the caller passes `Headless = false`, the config file cannot re-enable it.
+- `Channel`: applied only when `options.Channel is null`.
+- `ExecutablePath`: applied only when `options.ExecutablePath is null`, whatever the channel says.
+- `SlowMo`: applied only when `options.SlowMo == 0`.
+- `Timeout`: applied only when `options.Timeout == 30000` (the default).
+- `Locale`: applied only when `options.Locale is null`.
+- `ColorScheme`: applied only when `options.ColorScheme is null`.
+- `IgnoreHTTPSErrors`: a config value of `true` is applied when `options.IgnoreHTTPSErrors` is `false`. A config value of `false` never overrides a caller-set `true`.
+- `Viewport`: applied only when `options.Viewport is null`. Both `width` and `height` must be non-null in the config for a viewport to be applied.
 - `RecordVideo`: a config value of `true` records into `test-results/videos`, applied only when `options.RecordVideo is null`.
-- `Accessibility` -- the entire `AccessibilityOptions` object is applied only when `options.Accessibility is null`.
-- `Performance` -- the entire `PerformanceOptions` object is applied only when `options.Performance is null`.
+- `Accessibility`: the entire `AccessibilityOptions` object is applied only when `options.Accessibility is null`.
+- `Performance`: the entire `PerformanceOptions` object is applied only when `options.Performance is null`.
+- `Coverage`: the entire `CoverageOptions` object is applied only when `options.Coverage is null`.
 
 ---
 
@@ -434,6 +436,7 @@ The merge checks are per-property:
 | `Plugins` | `IReadOnlyList<IPlugin>?` | `null` | Plugin instances loaded into every browser context created from this launch. |
 | `Accessibility` | `AccessibilityOptions?` | `null` | Accessibility audit hook configuration. Disabled when `null`. |
 | `Performance` | `PerformanceOptions?` | `null` | Performance metrics collector configuration. Disabled when `null`. |
+| `Coverage` | `CoverageOptions?` | `null` | JavaScript and CSS coverage collector configuration. Disabled when `null`. |
 | `ProtocolLog` | `ProtocolLogOptions?` | `null` | Protocol log configuration. Disabled when `null`, unless `MOTUS_PROTOCOL_LOG` names a destination. Also on `ConnectOptions`. |
 | `LogSink` | `Action<MotusLogEntry>?` | `null` | Receives every message written to a plugin's `IMotusLogger`, and the errors the engine logs when a plugin throws. When `null`, warnings and errors go to the standard error stream and informational messages are dropped. |
 
@@ -611,7 +614,7 @@ Use this config during local development to run in a visible browser window with
 }
 ```
 
-Commit this file or add it to `.gitignore` depending on whether the whole team uses the same local settings. The file is ignored by CI as long as those agents set `MOTUS_HEADLESS=true`, because environment variables take precedence over the file.
+Commit this file or add it to `.gitignore` depending on whether the whole team uses the same local settings. A CI agent that sets `MOTUS_HEADLESS=true` runs headless even with this file present, because environment variables take precedence over the file. Only the settings the agent sets are overridden: the channel, `slowMo`, screenshot and assertion settings from the file still apply unless the agent sets their variables too.
 
 ---
 

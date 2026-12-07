@@ -48,7 +48,7 @@ There is nothing to connect: the pipes are open before the socket wrapping them 
 
 **Command timeout.** Every call to `SendRawAsync` creates a linked `CancellationTokenSource` that always cancels after 60 seconds, regardless of whether the caller passes `CancellationToken.None`. This prevents indefinite hangs if Chrome becomes unresponsive without closing the WebSocket. If the linked token fires, the TCS is cancelled through the cancellation registration and the pending entry is cleaned up in the `finally` block.
 
-**Slow-motion mode.** An optional `slowMo` `TimeSpan` can be injected at construction time. When non-zero, `SendRawAsync` delays by that duration (respecting the effective cancellation token) before serializing and sending the command. This is used for visual debugging and test stability.
+**Slow-motion mode.** An optional `slowMo` `TimeSpan` can be injected at construction time. When non-zero, `SendRawAsync` delays by that duration (respecting the effective cancellation token) before serializing and sending the command. This is used for visual debugging and test stability. `BiDiTransport` has no such delay, so `SlowMo` has no effect on Firefox.
 
 **Event dispatch.** Inbound messages without an `id` field are treated as events. Events are keyed by the composite string `"Domain.eventName|sessionId"` (empty string for the browser-level session). `CdpTransport` holds a `ConcurrentDictionary<string, Channel<RawCdpEvent>>` of unbounded channels. When an event arrives, the matching channel's writer calls `TryWrite` with a `RawCdpEvent` containing the raw `JsonElement` params and the session ID. Channels are created on demand via `GetOrCreateEventChannel` and are completed and removed when a session is disposed via `RemoveChannelsForSession`.
 
@@ -218,10 +218,12 @@ Primitive mappings: `string` to `string`, `integer` to `long`, `number` to `doub
 | `BiDiInputActions` | `1 << 6` | BiDi |
 | `SecurityOverrides` | `1 << 7` | CDP |
 | `AccessibilityTree` | `1 << 8` | CDP |
+| `PerformanceMetrics` | `1 << 9` | CDP |
+| `CodeCoverage` | `1 << 10` | CDP |
 | `AllCdp` | composite | CDP |
 | `AllBiDi` | composite | BiDi |
 
-`AllCdp` combines `TargetMultiplexing`, `FetchInterception`, `EmulationOverrides`, `Tracing`, `SecurityOverrides`, and `AccessibilityTree`. `AllBiDi` combines `BiDiNetworkIntercept`, `BiDiScriptEvaluation`, and `BiDiInputActions`.
+`AllCdp` combines `TargetMultiplexing`, `FetchInterception`, `EmulationOverrides`, `Tracing`, `SecurityOverrides`, `AccessibilityTree`, `PerformanceMetrics`, and `CodeCoverage`. `AllBiDi` combines `BiDiNetworkIntercept`, `BiDiScriptEvaluation`, and `BiDiInputActions`.
 
 Feature code that requires a specific capability calls `CapabilityGuard.Require(session.Capabilities, requiredFlag, featureName)`. If the flag is absent, `NotSupportedException` is thrown with a message that names both the feature and the active transport (for example, `"'Tracing' is not supported by the current browser transport (Firefox/WebDriver BiDi)."`).
 
@@ -231,12 +233,12 @@ Feature code that requires a specific capability calls `CapabilityGuard.Require(
 
 ## NativeAOT Serialization
 
-All JSON serialization in Motus uses `System.Text.Json` source generators rather than reflection. `CdpJsonContext` and `BiDiJsonContext` are `JsonSerializerContext` subclasses annotated with `[JsonSerializable]` attributes for every envelope type and generated protocol record. All `SendAsync` and `SubscribeAsync` overloads on `CdpSession` and `BiDiSession` accept `JsonTypeInfo<T>` parameters that callers must supply from `CdpJsonContext.Default` (or `BiDiJsonContext.Default`).
+All JSON serialization in Motus uses `System.Text.Json` source generators rather than reflection. `CdpJsonContext` and `BiDiJsonContext` are `JsonSerializerContext` subclasses annotated with `[JsonSerializable]` attributes for every envelope type and every hand-written protocol record the engine uses. All `SendAsync` and `SubscribeAsync` overloads on `CdpSession` and `BiDiSession` accept `JsonTypeInfo<T>` parameters that callers must supply from `CdpJsonContext.Default` (or `BiDiJsonContext.Default`).
 
 This design has two consequences:
 
 - There is no reflection at serialization time, which is required for NativeAOT publishing and reduces startup cost.
-- Adding a new command or event type to the engine layer requires a corresponding `[JsonSerializable]` entry in the context. The Roslyn generator handles this automatically for generated protocol types; hand-written types must be registered manually.
+- Adding a new command or event type to the engine layer means writing its record and adding a corresponding `[JsonSerializable]` entry to the context by hand. The records `Motus.Codegen` generates are not registered in either context, and the engine does not use them.
 
 ---
 

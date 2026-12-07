@@ -4,7 +4,7 @@ Roslyn incremental source generator for the [Motus](https://github.com/Dataficat
 
 ## Overview
 
-This generator produces two categories of code at compile time. First, it reads the bundled `browser_protocol.json` and `js_protocol.json` files and emits strongly-typed C# bindings for every CDP domain, enabling NativeAOT compatibility without runtime reflection. Second, it scans for types annotated with `[MotusPlugin]` and emits a module initializer that registers them with `PluginDiscovery`, so plugins are discovered at startup with no assembly scanning.
+This generator produces two categories of code at compile time. First, when a project passes `browser_protocol.json` and `js_protocol.json` to the compiler as `AdditionalFiles`, as the Motus engine's own build does, it emits strongly-typed C# bindings for every CDP domain, enabling NativeAOT compatibility without runtime reflection. Second, it scans for types annotated with `[MotusPlugin]` and emits a module initializer that registers them with `PluginDiscovery`, so plugins are discovered at startup with no assembly scanning.
 
 ### Generated Output
 
@@ -15,10 +15,12 @@ This generator produces two categories of code at compile time. First, it reads 
 
 | ID | Severity | Description |
 |----|----------|-------------|
-| MOTUS001 | Error | `[MotusPlugin]` on an abstract class |
-| MOTUS002 | Error | `[MotusPlugin]` on a generic class |
-| MOTUS003 | Error | `[MotusPlugin]` on a class that does not implement `IPlugin` |
-| MOTUS004 | Error | `[MotusPlugin]` on a class without a public parameterless constructor |
+| MOTUS001 | Warning | `[MotusPlugin]` on an abstract class |
+| MOTUS002 | Warning | `[MotusPlugin]` on a class that does not implement `IPlugin` |
+| MOTUS003 | Warning | `[MotusPlugin]` on a class without a public parameterless constructor |
+| MOTUS004 | Warning | `[MotusPlugin]` on a generic class |
+
+A class reported by any of these is left out of the generated registry.
 
 ## Installation
 

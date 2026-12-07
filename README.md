@@ -12,7 +12,7 @@
 
 Every .NET browser automation framework either wraps a JavaScript tool behind a process boundary or bolts extensibility on as an afterthought. Playwright for .NET proxies commands through a Node.js sidecar. Selenium's extension model grew organically over fifteen years and it shows.
 
-Motus started from a premise proven by the architecture of [Verso](https://github.com/DataficationSDK/Verso): if the framework's own features are built on the same public plugin interfaces available to third-party authors, the architecture stays honest. Every built-in selector strategy, lifecycle hook, wait condition, and reporter is registered through the same `IPluginContext` that any consumer can use. There are no internal shortcuts.
+Motus started from a premise proven by the architecture of [Verso](https://github.com/DataficationSDK/Verso): if the framework's own features are built on the same public plugin interfaces available to third-party authors, the architecture stays honest. Every built-in selector strategy, accessibility rule, and lifecycle hook is registered through the same `IPluginContext` that any consumer can use. There are no internal shortcuts.
 
 The result is a framework that talks directly to Chromium and Firefox (CDP and WebDriver BiDi), ships source-generated protocol bindings for NativeAOT, and gives you compile-time diagnostics for common automation mistakes before your tests ever run.
 
@@ -39,8 +39,8 @@ using Motus.Abstractions;
 using Motus.Testing.MSTest;
 using static Motus.Assertions.Expect;
 
-// [MotusTestClass] stands in for [TestClass] and re-runs any test whose browser
-// disconnects underneath it. Failed assertions are never re-run.
+// [MotusTestClass] stands in for [TestClass] and re-runs any test whose browser,
+// page or frame closes underneath it. Failed assertions are never re-run.
 [MotusTestClass]
 public class SearchTests : MotusTestBase
 {
@@ -75,7 +75,7 @@ This navigates to the URL, crawls the DOM for interactive elements, infers the b
 ### Record a Test Session
 
 ```bash
-motus record --output ./Tests/LoginTest.cs --framework mstest --selector-priority testid,role,text,css
+motus record --output ./Tests/LoginTest.cs --framework mstest
 ```
 
 ### Run Tests
@@ -131,7 +131,7 @@ Or in `motus.config.json`, which enforces under `dotnet test` with the Motus bas
 
 ### Performance Testing
 
-Motus collects Core Web Vitals (LCP, FCP, TTFB, CLS, INP) and supplementary metrics (JS heap size, DOM node count) directly from the browser during test execution. Set budget thresholds via attributes or config, and performance regressions fail your tests automatically.
+Motus collects Core Web Vitals (LCP, FCP, TTFB, CLS, INP) and supplementary metrics (JS heap size, DOM node count) directly from the browser during test execution. Set budget thresholds via attributes or config, and check them with an assertion, or have `motus run --perf-budget` fail any test that goes over the configured budget.
 
 ```csharp
 // Assert all metrics are within the class-level budget
@@ -158,7 +158,7 @@ Enable budget enforcement from the CLI:
 motus run ./bin/Debug/net10.0/MyTests.dll --perf-budget
 ```
 
-Or in `motus.config.json`:
+The budget it enforces comes from `motus.config.json`, where `enable` also turns on metric collection for every run. Without `--perf-budget`, these thresholds are what `ToMeetPerformanceBudgetAsync` checks when a test has no `[PerformanceBudget]` attribute:
 
 ```json
 {
@@ -199,25 +199,25 @@ Source-mapped JS bundles are remapped back to original sources automatically whe
     "enable": true,
     "includeJavaScript": true,
     "includeCss": true,
-    "js": { "lines": 70, "functions": 60 },
+    "js": { "lines": 70 },
     "css": { "rules": 50 }
   }
 }
 ```
 
-When a threshold is set and the aggregated run coverage falls below it, the run exits non-zero so CI fails the build.
+When a threshold is set and the aggregated run coverage falls below it, the run exits non-zero so CI fails the build. A `js.functions` threshold is accepted but not evaluated.
 
 ### Retrying Flaky Runs
 
-The browser connection is occasionally dropped under heavy tracing or when sibling targets close mid-command. Use `--retries N` to re-run a failing test up to `N` additional times, but only when the failure is a transient disconnect. Non-transient failures (assertion errors, timeouts) are not retried, so real bugs aren't masked. Pass `--retry-policy flake` to re-run any failure instead.
+The browser connection is occasionally dropped under heavy tracing or when sibling targets close mid-command. Use `--retries N` to re-run a failing test up to `N` additional times, but only when the browser, or a page or frame the test was using, closed under it. Other failures (assertion errors, timeouts) are not retried, so real bugs aren't masked. Pass `--retry-policy flake` to re-run any failure instead.
 
 ```bash
 motus run ./bin/Debug/net10.0/MyTests.dll --retries 2
 ```
 
-Each retry runs the entire test fresh: new browser context, new browser connection, new test instance. A `[RETRY]` line is logged to stderr for every attempt so flake patterns are visible.
+Each retry runs the entire test fresh: new test instance and new browser context, on a new browser when the old one was lost. A `[RETRY]` line is logged to stderr for every attempt so flake patterns are visible.
 
-Under `dotnet test`, `[MotusTestClass]` does the same for an MSTest suite: it re-runs a test whose browser disconnected, and never one that failed an assertion.
+Under `dotnet test`, `[MotusTestClass]` does the same for an MSTest suite: it re-runs a test whose browser, page or frame closed under it, and never one that failed an assertion.
 
 ### Pinning the Browser
 
@@ -368,7 +368,7 @@ Launch the Blazor-based visual runner with `motus run --visual`:
 | **Performance** | Core Web Vitals collection (LCP, FCP, TTFB, CLS, INP), configurable budgets via `[PerformanceBudget]` attribute or config, auto-retry assertions, reporter integration via `IPerformanceReporter` |
 | **Coverage** | Per-test JS coverage via CDP `Profiler`/`Debugger`, CSS rule-usage coverage via CDP `CSS`, source-map remapping to original sources, console / HTML / Cobertura reporters, configurable thresholds that fail the run, custom reporters via `ICoverageReporter` |
 | **Reporters** | Console, HTML, JUnit XML, TRX, plus custom reporters via `IReporter` (with opt-in `IAccessibilityReporter`, `IPerformanceReporter`, `ICoverageReporter` for domain events) |
-| **Tracing** | Screenshots, DOM snapshots, network logs, HAR export, and WebM video recording |
+| **Tracing** | Screenshots, DOM snapshots, network logs, HAR export, and video recording (MJPEG in an AVI file) |
 | **Parallel** | Context-level, browser-level, and worker-level parallel execution |
 | **Configuration** | Layered: `motus.config.json`, environment variables, code (code always wins) |
 | **NativeAOT** | Source-generated serialization and plugin discovery with zero reflection |

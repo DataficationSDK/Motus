@@ -171,6 +171,8 @@ Text is folded into the element it names, so `button "Submit"` is one line rathe
 
 A node the snapshot gave no ref is still reachable: pass a selector for it instead, which is also how to act on a page whose tree carries nothing addressable at all.
 
+To read one part of a long page, pass `root_ref` to `snapshot` with a ref from the previous snapshot, and only that node's subtree is printed; a ref inside a frame (`f1e2`) roots the snapshot in that frame. `root_ref` needs a snapshot to have been taken first. `max_depth` limits how many levels are printed below the root, and `max_depth: 0` prints the root alone.
+
 `audit_accessibility` reports each violation with a `ref` when the snapshot gave the node one. A node the snapshot does not address, such as an image with no alt text or an empty landmark, has `ref` set to null and is identified by `nodeRole`, `nodeName`, `nodeText`, and a best-effort `selector` instead.
 
 ### What an action reports
@@ -504,6 +506,8 @@ motus mcp --http
 # Reachable from other machines: a non-loopback bind requires a token
 motus mcp --http --host 0.0.0.0 --port 8931 --token "$MOTUS_MCP_TOKEN"
 ```
+
+The server answers at the root of the address it binds, over plain HTTP, so a client connects to `http://127.0.0.1:8931/` by default, or to `http://<host>:<port>/` for the values given to `--host` and `--port`. When a token is set, the client sends it as `Authorization: Bearer <token>`.
 
 Each connected client gets its own isolated browser session; a session and the browser it holds are torn down after 30 minutes without a request, so an abandoned remote session does not keep a browser alive indefinitely. That timeout is fixed: there is no option to change it, and a client that keeps working keeps its session. Security stays deliberately minimal: the server binds the loopback interface by default, and binding any non-loopback host without a token is refused at startup. When a token is configured, every request is checked against it with a constant-time comparison.
 

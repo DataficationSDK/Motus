@@ -14,10 +14,10 @@ motus run bin/Release/net10.0/MyTests.dll --retries 2 --retry-policy flake
 
 | Policy | Retries | Use when |
 |---|---|---|
-| `transient` (default) | Only transient CDP failures: the browser disconnected or was lost | Always safe. A dropped connection is not a test result. |
+| `transient` (default) | Only a browser, page or frame that closed under the test: the connection to the browser was lost, or the page or frame a command or wait was aimed at went away | The safe default. A closed connection, page or frame is not a test result. |
 | `flake` | Any failure, including assertion failures | You are hunting intermittent failures and want them labeled rather than hidden |
 
-`transient` is the default because it cannot mask a bug. A browser that vanished mid-test tells you nothing about the code under test, so re-running is the only way to get an answer at all.
+`transient` is the default because what it retries is not a verdict on the code under test. A browser, page or frame that vanished mid-test tells you nothing about that code, so re-running is the only way to get an answer at all.
 
 `flake` is the deliberate choice. It re-runs assertion failures too, which means a genuinely broken test that happens to pass on a second attempt is reported as flaky rather than failed. That is the point, but it is only useful if you then act on the flaky label, which is what `--fail-on-flaky` and the flake history exist for.
 
@@ -135,7 +135,7 @@ Command-line options take precedence over both. Flake detection needs `--retries
 
 ## Browser loss under MSTest
 
-The retry machinery above belongs to `motus run`. When tests are driven by the framework's own runner instead, MSTest offers the same protection for the narrow case of a browser disappearing. See [Test Framework Integration](testing-frameworks.md#retrying-a-lost-browser).
+The retry machinery above belongs to `motus run`. When tests are driven by the framework's own runner instead, MSTest offers the same protection for the narrow case of a browser, page or frame disappearing. See [Test Framework Integration](testing-frameworks.md#retrying-a-lost-browser).
 
 ## See Also
 
