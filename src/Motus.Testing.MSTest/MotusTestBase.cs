@@ -47,12 +47,10 @@ public abstract class MotusTestBase
 
     /// <summary>
     /// Override to customize per-test context options.
-    /// Default viewport is 1024x768.
+    /// The default viewport is <c>context.viewport</c> from motus.config.json, or 1024x768 when the
+    /// file sets none.
     /// </summary>
-    protected virtual ContextOptions? ContextOptions => new()
-    {
-        Viewport = new ViewportSize(1024, 768),
-    };
+    protected virtual ContextOptions? ContextOptions => TestBaseDefaults.ContextOptions();
 
     /// <summary>
     /// The browser context for the current test.

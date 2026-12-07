@@ -13,6 +13,7 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.0" />
     <PackageReference Include="MSTest.TestAdapter" Version="3.5.2" />
     <PackageReference Include="MSTest.TestFramework" Version="3.5.2" />
+    <PackageReference Include="NUnit" Version="4.3.2" />
     <PackageReference Include="SkiaSharp" Version="2.88.*" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="2.88.*" />
     <PackageReference Include="coverlet.collector" Version="6.0.2">
@@ -38,6 +39,17 @@
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
       <_Parameter1>OldMotusFixtureOutput</_Parameter1>
       <_Parameter2>$(MSBuildThisFileDirectory)..\Fixtures\Motus.Fixtures.OldMotus.Tests\bin\$(Configuration)\</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- NUnit fixtures on Motus.Testing.NUnit's base class, which the tests load from their own
+         output folder and run through NUnit's in-process runner. Its path reaches the tests as
+         metadata. -->
+    <ProjectReference Include="..\Fixtures\Motus.Fixtures.NUnitTestBase\Motus.Fixtures.NUnitTestBase.csproj" ReferenceOutputAssembly="false" />
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>NUnitTestBaseFixtureOutput</_Parameter1>
+      <_Parameter2>$(MSBuildThisFileDirectory)..\Fixtures\Motus.Fixtures.NUnitTestBase\bin\$(Configuration)\</_Parameter2>
     </AssemblyAttribute>
   </ItemGroup>
 

@@ -67,9 +67,9 @@ Override either property on your test class to customize options.
 | Override | Default |
 |---|---|
 | `protected virtual LaunchOptions? LaunchOptions` | `null` (uses the shared browser) |
-| `protected virtual ContextOptions? ContextOptions` | `new ContextOptions { Viewport = new ViewportSize(1024, 768) }` |
+| `protected virtual ContextOptions? ContextOptions` | A viewport of `context.viewport` from `motus.config.json`, or 1024x768 when the file sets none |
 
-`ContextOptions` applies to each test's context and costs nothing extra. `LaunchOptions` gives the class a browser of its own, launched with those options, alongside the shared one. That browser belongs to the class that declares the override and is shared by every class inheriting it, so a base class with one override yields one extra browser however many test classes derive from it. A class that overrides again gets another. Returning `null` uses the shared browser.
+`ContextOptions` applies to each test's context and costs nothing extra. Settings an override leaves unset, the viewport included, are filled in from `motus.config.json` and the environment, so an override that sets a viewport of its own keeps it. `LaunchOptions` gives the class a browser of its own, launched with those options, alongside the shared one. That browser belongs to the class that declares the override and is shared by every class inheriting it, so a base class with one override yields one extra browser however many test classes derive from it. A class that overrides again gets another. Returning `null` uses the shared browser.
 
 ```csharp
 public abstract class HeadedTests : MotusTestBase
@@ -147,7 +147,9 @@ Package: `Motus.Testing.NUnit`
 
 ### MotusTestBase
 
-Inherit from `MotusTestBase` to receive a browser, context, and page. Each fixture class gets its own `BrowserFixture` instance (browser per fixture), and each test gets an isolated context and page. The class is compatible with `[Parallelizable(ParallelScope.All)]`.
+Inherit from `MotusTestBase` to receive a browser, context, and page. Each fixture class gets its own `BrowserFixture` instance (browser per fixture), and each test gets an isolated context and page. The class is compatible with `[Parallelizable(ParallelScope.All)]`: tests of one fixture that run at the same time each get their own `Context` and `Page`.
+
+NUnit runs all the tests of a fixture on one instance, so fields your fixture declares itself are shared by its tests, and under `ParallelScope.All` by tests running at the same time. Keep per-test state in locals, or guard shared fields yourself.
 
 | Member | Description |
 |---|---|
@@ -171,7 +173,7 @@ The base class handles all lifecycle hooks automatically.
 | Override | Default |
 |---|---|
 | `protected virtual LaunchOptions? LaunchOptions` | `null` (uses config defaults) |
-| `protected virtual ContextOptions? ContextOptions` | `new ContextOptions { Viewport = new ViewportSize(1024, 768) }` |
+| `protected virtual ContextOptions? ContextOptions` | A viewport of `context.viewport` from `motus.config.json`, or 1024x768 when the file sets none |
 
 ### Complete example
 
