@@ -188,6 +188,7 @@ public abstract class MotusTestBase
         }
 
         var testMethodName = TestContext?.TestName ?? TestMethodNameContext.Current;
+        await TestReporting.TestStartedAsync(Context, GetType(), testMethodName).ConfigureAwait(false);
 
         _failureTracing = new FailureTracing(FailureArtifactLabel(testMethodName));
         await _failureTracing.StartIfEnabledAsync(_context).ConfigureAwait(false);
@@ -226,6 +227,8 @@ public abstract class MotusTestBase
                 // Browser may have crashed or disconnected; swallow so we don't
                 // mask the original test failure with a cleanup exception.
             }
+
+            await TestReporting.TestEndedAsync(Context, TestContext?.CurrentTestOutcome == UnitTestOutcome.Passed).ConfigureAwait(false);
 
             try
             {

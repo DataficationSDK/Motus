@@ -1815,35 +1815,6 @@ internal sealed class Locator : ILocator
             """, null, ct).ConfigureAwait(false);
     }
 
-    // --- IWaitCondition Polling ---
-
-    internal async Task WaitForConditionAsync(IWaitCondition condition, WaitConditionOptions? options = null)
-    {
-        var timeoutMs = options?.Timeout ?? (int)(_defaultTimeout ?? ActionabilityChecker.DefaultTimeoutMs);
-        var intervalMs = options?.PollingInterval ?? ActionabilityChecker.PollingIntervalMs;
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_page.PageLifetimeToken);
-        cts.CancelAfter(TimeSpan.FromMilliseconds(timeoutMs));
-
-        try
-        {
-            while (true)
-            {
-                cts.Token.ThrowIfCancellationRequested();
-                if (await condition.EvaluateAsync(_page, options).ConfigureAwait(false))
-                    return;
-                await Task.Delay(intervalMs, cts.Token).ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            throw new WaitTimeoutException(
-                condition: condition.ConditionName,
-                timeoutDuration: TimeSpan.FromMilliseconds(timeoutMs),
-                lastEvaluatedValue: null,
-                message: $"WaitForCondition('{condition.ConditionName}') timed out after {timeoutMs}ms.");
-        }
-    }
-
     // --- Element Handles ---
 
     public async Task<IElementHandle> ElementHandleAsync(double? timeout = null)

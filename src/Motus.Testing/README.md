@@ -12,6 +12,7 @@ Provides the framework-agnostic `BrowserFixture` that manages browser launch, re
 |-------|-------------|
 | `BrowserFixture` | Launches a browser with up to 3 retry attempts, auto-restarts on crash, exposes `NewContextAsync` for per-test isolation |
 | `FailureTracing` | Starts tracing before a test and saves the trace ZIP to `test-results/traces/` only when the test fails; exposes the saved `TracePath` and failure `ScreenshotPaths` |
+| `TestReporting` | Tells the reporters plugins registered on a test's browser context when the test starts and ends, and names the test for the accessibility and performance events the context reports. The MSTest and NUnit base classes call it for every test |
 
 ### Failure Tracing Configuration
 

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Motus.Abstractions;
 using Motus.Testing.NUnit;
 using NUnit.Framework;
@@ -55,4 +56,35 @@ public class HandDrivenFixture : MotusTestBase
     public IBrowserContext CurrentBrowserContext => Context;
 
     public IBrowser FixtureBrowser => Browser;
+}
+
+/// <summary>
+/// One passing and one failing test, with a plugin whose reporter records what it hears about each.
+/// </summary>
+public class ReportedFixture : MotusTestBase
+{
+    public static ConcurrentQueue<string> Events { get; } = new();
+
+    protected override LaunchOptions? LaunchOptions => new() { Plugins = [new ReportingPlugin()] };
+
+    [Test]
+    public Task Passes() => Page.SetContentAsync("<p>passes</p>");
+
+    [Test]
+    public void Fails() => Assert.Fail("intentional failure");
+
+    private sealed class ReportingPlugin : IPlugin, IReporter
+    {
+        public string PluginId => "fixtures.reporting";
+        public string Name => "Reporting";
+        public string Version => "1.0.0";
+        public string? Author => null;
+        public string? Description => null;
+        public Task OnLoadedAsync(IPluginContext context) { context.RegisterReporter(this); return Task.CompletedTask; }
+        public Task OnUnloadedAsync() => Task.CompletedTask;
+        public Task OnTestRunStartAsync(TestSuiteInfo suite) => Task.CompletedTask;
+        public Task OnTestStartAsync(TestInfo test) { Events.Enqueue($"start {test.TestName}"); return Task.CompletedTask; }
+        public Task OnTestEndAsync(TestInfo test, TestResult result) { Events.Enqueue($"end {test.TestName} passed={result.Passed}"); return Task.CompletedTask; }
+        public Task OnTestRunEndAsync(TestRunSummary summary) => Task.CompletedTask;
+    }
 }

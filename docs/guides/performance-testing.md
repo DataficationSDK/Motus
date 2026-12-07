@@ -277,7 +277,7 @@ public sealed class PerfDashboardReporter : IReporter, IPerformanceReporter
 }
 ```
 
-Register it via `IPluginContext.RegisterReporter()`. The engine checks `reporter is IPerformanceReporter` at runtime and dispatches performance events only to reporters that opt in.
+Register it via `IPluginContext.RegisterReporter()` from a plugin. The engine checks `reporter is IPerformanceReporter` at runtime and dispatches performance events only to reporters that opt in. A reporter registered this way hears about the browser context it was registered on: it receives the metrics each time they are collected there, after every navigation and when a page closes, under the name of the test running in that context. See [Reporters registered by a plugin](../extensions/plugin-interfaces.md#reporters-registered-by-a-plugin).
 
 ---
 

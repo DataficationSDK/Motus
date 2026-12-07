@@ -125,6 +125,22 @@ public class NUnitMotusTestBaseIntegrationTests
         }
     }
 
+    [TestMethod]
+    public void PluginReporter_HearsEachTestStartAndEnd_WithItsOutcome()
+    {
+        var runner = new NUnit.Framework.Api.NUnitTestAssemblyRunner(new NUnit.Framework.Api.DefaultTestAssemblyBuilder());
+        runner.Load(s_fixtures.Value, new Dictionary<string, object>());
+        runner.Run(NUnit.Framework.Internal.TestListener.NULL, NUnit.Framework.Internal.TestFilter.FromXml(
+            $"<filter><class>{FixtureNamespace}ReportedFixture</class></filter>"));
+
+        var events = ((IEnumerable<string>)s_fixtures.Value.GetType(FixtureNamespace + "ReportedFixture")!
+            .GetProperty("Events")!.GetValue(null)!).Order(StringComparer.Ordinal).ToArray();
+        var test = FixtureNamespace + "ReportedFixture.";
+        CollectionAssert.AreEqual(
+            new[] { $"end {test}Fails passed=False", $"end {test}Passes passed=True", $"start {test}Fails", $"start {test}Passes" },
+            events);
+    }
+
     private static object NewHandDrivenFixture()
         => Activator.CreateInstance(s_fixtures.Value.GetType(FixtureNamespace + "HandDrivenFixture", throwOnError: true)!)!;
 

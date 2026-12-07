@@ -5,6 +5,9 @@ namespace Motus;
 internal sealed class LifecycleHookCollection
 {
     private readonly List<ILifecycleHook> _hooks = [];
+    private readonly IMotusLogger? _logger;
+
+    internal LifecycleHookCollection(IMotusLogger? logger = null) => _logger = logger;
 
     internal void Add(ILifecycleHook hook)
     {
@@ -18,75 +21,47 @@ internal sealed class LifecycleHookCollection
             return [.. _hooks];
     }
 
-    internal async Task FireBeforeNavigationAsync(IPage page, string url)
-    {
-        foreach (var hook in Snapshot())
-        {
-            try { await hook.BeforeNavigationAsync(page, url).ConfigureAwait(false); }
-            catch { /* swallow to match event pump error policy */ }
-        }
-    }
+    internal Task FireBeforeNavigationAsync(IPage page, string url) =>
+        FireAsync(hook => hook.BeforeNavigationAsync(page, url), nameof(ILifecycleHook.BeforeNavigationAsync));
 
-    internal async Task FireAfterNavigationAsync(IPage page, IResponse? response)
-    {
-        foreach (var hook in Snapshot())
-        {
-            try { await hook.AfterNavigationAsync(page, response).ConfigureAwait(false); }
-            catch { }
-        }
-    }
+    internal Task FireAfterNavigationAsync(IPage page, IResponse? response) =>
+        FireAsync(hook => hook.AfterNavigationAsync(page, response), nameof(ILifecycleHook.AfterNavigationAsync));
 
-    internal async Task FireBeforeActionAsync(IPage page, string action)
-    {
-        foreach (var hook in Snapshot())
-        {
-            try { await hook.BeforeActionAsync(page, action).ConfigureAwait(false); }
-            catch { }
-        }
-    }
+    internal Task FireBeforeActionAsync(IPage page, string action) =>
+        FireAsync(hook => hook.BeforeActionAsync(page, action), nameof(ILifecycleHook.BeforeActionAsync));
 
-    internal async Task FireAfterActionAsync(IPage page, string action, ActionResult result)
-    {
-        foreach (var hook in Snapshot())
-        {
-            try { await hook.AfterActionAsync(page, action, result).ConfigureAwait(false); }
-            catch { }
-        }
-    }
+    internal Task FireAfterActionAsync(IPage page, string action, ActionResult result) =>
+        FireAsync(hook => hook.AfterActionAsync(page, action, result), nameof(ILifecycleHook.AfterActionAsync));
 
-    internal async Task FireOnPageCreatedAsync(IPage page)
-    {
-        foreach (var hook in Snapshot())
-        {
-            try { await hook.OnPageCreatedAsync(page).ConfigureAwait(false); }
-            catch { }
-        }
-    }
+    internal Task FireOnPageCreatedAsync(IPage page) =>
+        FireAsync(hook => hook.OnPageCreatedAsync(page), nameof(ILifecycleHook.OnPageCreatedAsync));
 
-    internal async Task FireOnPageClosedAsync(IPage page)
-    {
-        foreach (var hook in Snapshot())
-        {
-            try { await hook.OnPageClosedAsync(page).ConfigureAwait(false); }
-            catch { }
-        }
-    }
+    internal Task FireOnPageClosedAsync(IPage page) =>
+        FireAsync(hook => hook.OnPageClosedAsync(page), nameof(ILifecycleHook.OnPageClosedAsync));
 
-    internal async Task FireOnConsoleMessageAsync(IPage page, ConsoleMessageEventArgs args)
-    {
-        foreach (var hook in Snapshot())
-        {
-            try { await hook.OnConsoleMessageAsync(page, args).ConfigureAwait(false); }
-            catch { }
-        }
-    }
+    internal Task FireOnConsoleMessageAsync(IPage page, ConsoleMessageEventArgs args) =>
+        FireAsync(hook => hook.OnConsoleMessageAsync(page, args), nameof(ILifecycleHook.OnConsoleMessageAsync));
 
-    internal async Task FireOnPageErrorAsync(IPage page, PageErrorEventArgs args)
+    internal Task FireOnPageErrorAsync(IPage page, PageErrorEventArgs args) =>
+        FireAsync(hook => hook.OnPageErrorAsync(page, args), nameof(ILifecycleHook.OnPageErrorAsync));
+
+    /// <summary>
+    /// Calls every hook in registration order. A hook that throws is logged and skipped: a hook
+    /// observes the page and must not fail the navigation or action it was told about, nor keep
+    /// the hooks after it from being called.
+    /// </summary>
+    private async Task FireAsync(Func<ILifecycleHook, Task> call, string method)
     {
         foreach (var hook in Snapshot())
         {
-            try { await hook.OnPageErrorAsync(page, args).ConfigureAwait(false); }
-            catch { }
+            try
+            {
+                await call(hook).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogError($"Lifecycle hook {hook.GetType().FullName} threw from {method}.", ex);
+            }
         }
     }
 }

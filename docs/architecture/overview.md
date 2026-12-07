@@ -82,7 +82,7 @@ Five primary interfaces define every extension point. Two additional interfaces 
 |-----------|---------|
 | `ISelectorStrategy` | Resolve elements and generate selectors for a custom prefix (e.g. `data-testid=`) |
 | `ILifecycleHook` | Intercept navigation, actions, page create/close, console messages, and errors |
-| `IWaitCondition` | Define named wait conditions usable with `WaitForAsync` |
+| `IWaitCondition` | Define named wait conditions usable with `IPage.WaitForConditionAsync` |
 | `IReporter` | Receive test run events for custom output (multiple reporters run simultaneously) |
 | `IAccessibilityRule` | Define custom WCAG rules evaluated against the browser accessibility tree |
 | `IAccessibilityReporter` | Opt-in extension for reporters that need per-violation accessibility events |

@@ -293,5 +293,13 @@ internal sealed class PerformanceMetricsCollector : IPlugin, ILifecycleHook
 
         concrete.LastPerformanceMetrics = metrics;
         PerformanceMetricsSink.Add(metrics);
+
+        // Reporters registered on this context hear about each collection as it happens, measured
+        // against the same budget the page's performance assertions would use.
+        var budget = concrete.ActivePerformanceBudget
+            ?? PerformanceBudgetContext.Current
+            ?? ConfigMerge.ToBudget(MotusConfigLoader.Config.Performance);
+        await _context!.Reporters.FireOnPerformanceMetricsCollectedAsync(
+            metrics, budget?.Evaluate(metrics), _context.ReporterTestInfo).ConfigureAwait(false);
     }
 }

@@ -20,8 +20,8 @@ internal sealed class BrowserContext : IBrowserContext
     private readonly List<Page> _pages = [];
     private readonly ConcurrentDictionary<string, Func<object?[], Task<object?>>> _bindings = new();
     private readonly List<string> _initScripts = [];
-    private readonly LifecycleHookCollection _lifecycleHooks = new();
-    private readonly ReporterCollection _reporters = new();
+    private readonly LifecycleHookCollection _lifecycleHooks;
+    private readonly ReporterCollection _reporters;
     private readonly Dictionary<string, Abstractions.IWaitCondition> _waitConditions = new();
     private readonly SelectorStrategyRegistry _selectorStrategies = new();
     private readonly AccessibilityRuleCollection _accessibilityRules = new();
@@ -57,6 +57,12 @@ internal sealed class BrowserContext : IBrowserContext
         _options = options;
         _adopted = adopted;
         _tracing = new Tracing(registry.BrowserSession);
+
+        // The engine reports what a plugin's hooks and reporters throw through the same logger
+        // the plugins get, so it reaches the same sink.
+        var pluginLog = CreateLogger(PluginLogCategory);
+        _lifecycleHooks = new LifecycleHookCollection(pluginLog);
+        _reporters = new ReporterCollection(pluginLog);
 
         if (_options?.ExtraHttpHeaders is not null)
         {
@@ -121,6 +127,46 @@ internal sealed class BrowserContext : IBrowserContext
         lock (_waitConditions)
             return _waitConditions.TryGetValue(name, out var c) ? c : null;
     }
+
+    internal IReadOnlyList<string> WaitConditionNames
+    {
+        get
+        {
+            lock (_waitConditions)
+                return _waitConditions.Keys.Order(StringComparer.Ordinal).ToList();
+        }
+    }
+
+    /// <summary>The category the engine logs under when a plugin it called into fails.</summary>
+    internal const string PluginLogCategory = "motus.plugins";
+
+    /// <summary>Creates a logger that writes to the sink this context's browser was launched with.</summary>
+    internal IMotusLogger CreateLogger(string categoryName) => new MotusLogger(categoryName, _browser.LogSink);
+
+    /// <summary>
+    /// The test running in this context, set by <see cref="BeginTest"/>, or null when no test
+    /// framework integration has said.
+    /// </summary>
+    internal TestInfo? CurrentTest { get; private set; }
+
+    private long _currentTestStarted;
+
+    /// <summary>Records that <paramref name="test"/> is now running in this context.</summary>
+    internal void BeginTest(TestInfo test)
+    {
+        _currentTestStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+        CurrentTest = test;
+    }
+
+    /// <summary>How long the test recorded by <see cref="BeginTest"/> has been running.</summary>
+    internal TimeSpan CurrentTestElapsed => System.Diagnostics.Stopwatch.GetElapsedTime(_currentTestStarted);
+
+    /// <summary>
+    /// The test to name when telling reporters about something that happened in this context: the
+    /// one recorded by <see cref="BeginTest"/>, else the method name the runner published, else a
+    /// test with empty names when this context belongs to no test.
+    /// </summary>
+    internal TestInfo ReporterTestInfo => CurrentTest ?? new TestInfo(TestMethodNameContext.Current ?? string.Empty, string.Empty);
 
     internal PluginHost? PluginHost { get; set; }
 

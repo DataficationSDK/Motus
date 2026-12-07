@@ -54,7 +54,7 @@ internal sealed class PluginHost
                 merged.Add(plugin);
         }
 
-        // 5. Load user/discovered plugins (failures swallowed per-plugin)
+        // 5. Load user/discovered plugins (a failure skips that plugin and is logged)
         foreach (var plugin in merged)
         {
             try
@@ -62,9 +62,10 @@ internal sealed class PluginHost
                 await plugin.OnLoadedAsync(pluginContext).ConfigureAwait(false);
                 _plugins.Add(plugin);
             }
-            catch
+            catch (Exception ex)
             {
-                // Skip plugins that fail to load
+                context.CreateLogger(BrowserContext.PluginLogCategory).LogError(
+                    $"Plugin '{plugin.PluginId}' ({plugin.GetType().FullName}) threw from OnLoadedAsync and was not loaded.", ex);
             }
         }
     }

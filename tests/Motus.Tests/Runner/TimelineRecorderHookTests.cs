@@ -124,6 +124,7 @@ public class TimelineRecorderHookTests
         public Task<IRequest> WaitForRequestAsync(string urlPattern, double? timeout = null) => throw new NotImplementedException();
         public Task<IResponse> WaitForResponseAsync(string urlPattern, double? timeout = null) => throw new NotImplementedException();
         public Task WaitForTimeoutAsync(double timeout) => throw new NotImplementedException();
+        public Task WaitForConditionAsync(string conditionName, WaitConditionOptions? options = null) => throw new NotImplementedException();
         public Task<string> ContentAsync() => throw new NotImplementedException();
         public Task SetContentAsync(string html, NavigationOptions? options = null) => throw new NotImplementedException();
         public Task<string> TitleAsync() => throw new NotImplementedException();

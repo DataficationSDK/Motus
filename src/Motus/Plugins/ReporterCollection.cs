@@ -7,14 +7,23 @@ namespace Motus;
 /// event to all of them.
 /// </summary>
 /// <remarks>
-/// A reporter that throws is ignored rather than allowed to propagate. Reporting is an observer of
+/// A reporter that throws is skipped rather than allowed to propagate. Reporting is an observer of
 /// the run and must not be able to fail it, and one misbehaving reporter must not stop the others
-/// from being told. The consequence is worth knowing while writing one: a reporter that throws
-/// fails silently, so handle and surface your own errors.
+/// from being told. On a browser context the exception is written to the context's log under the
+/// <c>motus.plugins</c> category; a collection created with the public constructor has no log and
+/// drops it.
 /// </remarks>
 public sealed class ReporterCollection
 {
     private readonly List<IReporter> _reporters = [];
+    private readonly IMotusLogger? _logger;
+
+    /// <summary>Creates an empty collection that does not log the exceptions its reporters throw.</summary>
+    public ReporterCollection()
+    {
+    }
+
+    internal ReporterCollection(IMotusLogger? logger) => _logger = logger;
 
     internal void Add(IReporter reporter)
     {
@@ -35,7 +44,7 @@ public sealed class ReporterCollection
         foreach (var reporter in Snapshot())
         {
             try { await reporter.OnTestRunStartAsync(suite).ConfigureAwait(false); }
-            catch { }
+            catch (Exception ex) { LogFailure(reporter, nameof(IReporter.OnTestRunStartAsync), ex); }
         }
     }
 
@@ -46,7 +55,7 @@ public sealed class ReporterCollection
         foreach (var reporter in Snapshot())
         {
             try { await reporter.OnTestStartAsync(test).ConfigureAwait(false); }
-            catch { }
+            catch (Exception ex) { LogFailure(reporter, nameof(IReporter.OnTestStartAsync), ex); }
         }
     }
 
@@ -58,7 +67,7 @@ public sealed class ReporterCollection
         foreach (var reporter in Snapshot())
         {
             try { await reporter.OnTestEndAsync(test, result).ConfigureAwait(false); }
-            catch { }
+            catch (Exception ex) { LogFailure(reporter, nameof(IReporter.OnTestEndAsync), ex); }
         }
     }
 
@@ -69,7 +78,7 @@ public sealed class ReporterCollection
         foreach (var reporter in Snapshot())
         {
             try { await reporter.OnTestRunEndAsync(summary).ConfigureAwait(false); }
-            catch { }
+            catch (Exception ex) { LogFailure(reporter, nameof(IReporter.OnTestRunEndAsync), ex); }
         }
     }
 
@@ -86,7 +95,7 @@ public sealed class ReporterCollection
             if (reporter is IAccessibilityReporter a11y)
             {
                 try { await a11y.OnAccessibilityViolationAsync(violation, test).ConfigureAwait(false); }
-                catch { }
+                catch (Exception ex) { LogFailure(a11y, nameof(IAccessibilityReporter.OnAccessibilityViolationAsync), ex); }
             }
         }
     }
@@ -105,8 +114,11 @@ public sealed class ReporterCollection
             if (reporter is IPerformanceReporter perf)
             {
                 try { await perf.OnPerformanceMetricsCollectedAsync(metrics, budgetResult, test).ConfigureAwait(false); }
-                catch { }
+                catch (Exception ex) { LogFailure(perf, nameof(IPerformanceReporter.OnPerformanceMetricsCollectedAsync), ex); }
             }
         }
     }
+
+    private void LogFailure(object reporter, string method, Exception exception) =>
+        _logger?.LogError($"Reporter {reporter.GetType().FullName} threw from {method}.", exception);
 }

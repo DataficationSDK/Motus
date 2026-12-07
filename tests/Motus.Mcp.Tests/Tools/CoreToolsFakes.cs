@@ -346,6 +346,7 @@ internal sealed class FakeToolPage(AccessibilitySnapshot snapshot) : IPage
         WaitedTimeoutMs = timeout;
         return Task.CompletedTask;
     }
+    public Task WaitForConditionAsync(string conditionName, WaitConditionOptions? options = null) => throw new NotImplementedException();
     public Task RouteAsync(string urlPattern, Func<IRoute, Task> handler) => throw new NotImplementedException();
     public Task UnrouteAsync(string urlPattern, Func<IRoute, Task>? handler = null) => throw new NotImplementedException();
     public Task AddInitScriptAsync(string script) => throw new NotImplementedException();
