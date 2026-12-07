@@ -62,7 +62,7 @@ The `motus run` CLI has the same idea with more reach: `--retries` with `--retry
 
 ### Customization
 
-Override `LaunchOptions` or `ContextOptions` to configure the browser or viewport:
+Override `LaunchOptions` or `ContextOptions` to configure the browser or viewport. Without an override, each test's viewport is `context.viewport` from `motus.config.json`, or 1024x768 when the file sets none.
 
 ```csharp
 protected override LaunchOptions LaunchOptions => new() { Headless = false };

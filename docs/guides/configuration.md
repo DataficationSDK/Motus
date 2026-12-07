@@ -150,6 +150,8 @@ Controls the default browser context created for each test.
 | `viewport.width` | `int` | `null` | Viewport width in pixels. Both `width` and `height` must be set for the viewport to apply. |
 | `viewport.height` | `int` | `null` | Viewport height in pixels. Both `width` and `height` must be set for the viewport to apply. |
 
+The MSTest and NUnit `MotusTestBase` classes give each test this viewport, and 1024x768 only when the file sets none. A test class that overrides `ContextOptions` with a viewport of its own keeps it.
+
 ### `locator` Section
 
 Controls the default behavior of element locators.

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Reflection;
 using Motus.Abstractions;
 using NUnit.Framework;
@@ -7,14 +8,21 @@ namespace Motus.Testing.NUnit;
 /// <summary>
 /// Base class for NUnit browser tests. Launches a browser per fixture
 /// and creates an isolated context per test.
-/// Compatible with <c>[Parallelizable(ParallelScope.All)]</c>.
+/// Compatible with <c>[Parallelizable(ParallelScope.All)]</c>: tests that run at the same time each
+/// get their own context and page.
 /// </summary>
+/// <remarks>
+/// NUnit runs all the tests of a fixture on one instance, so fields that a derived class declares
+/// are shared by tests that run at the same time. The base class keeps what belongs to each test
+/// apart; state of a suite's own belongs in locals, or behind the suite's own locking.
+/// </remarks>
 public abstract class MotusTestBase
 {
     private readonly BrowserFixture _fixture = new();
-    private IBrowserContext? _context;
-    private IPage? _page;
-    private FailureTracing? _failureTracing;
+
+    // What belongs to each test, under the id NUnit gives the test. Fields would be shared: NUnit runs
+    // every test of a fixture on one instance, and under ParallelScope.All runs them at once.
+    private readonly ConcurrentDictionary<string, TestState> _tests = new();
 
     /// <summary>
     /// Override to customize browser launch options.
@@ -23,12 +31,10 @@ public abstract class MotusTestBase
 
     /// <summary>
     /// Override to customize per-test context options.
-    /// Default viewport is 1024x768.
+    /// The default viewport is <c>context.viewport</c> from motus.config.json, or 1024x768 when the
+    /// file sets none.
     /// </summary>
-    protected virtual ContextOptions? ContextOptions => new()
-    {
-        Viewport = new ViewportSize(1024, 768),
-    };
+    protected virtual ContextOptions? ContextOptions => TestBaseDefaults.ContextOptions();
 
     /// <summary>
     /// The browser instance for this test fixture.
@@ -38,14 +44,34 @@ public abstract class MotusTestBase
     /// <summary>
     /// The browser context for the current test.
     /// </summary>
-    protected IBrowserContext Context => _context ?? throw new InvalidOperationException(
+    protected IBrowserContext Context => CurrentTest?.Context ?? throw new InvalidOperationException(
         "Context not available. Ensure [SetUp] has run.");
 
     /// <summary>
     /// The page for the current test.
     /// </summary>
-    protected IPage Page => _page ?? throw new InvalidOperationException(
+    protected IPage Page => CurrentTest?.Page ?? throw new InvalidOperationException(
         "Page not available. Ensure [SetUp] has run.");
+
+    private TestState? CurrentTest => _tests.TryGetValue(CurrentTestId, out var test) ? test : null;
+
+    /// <summary>
+    /// NUnit's id for the running test, which follows the test into its awaits and the tasks it
+    /// starts.
+    /// </summary>
+    /// <remarks>
+    /// Outside NUnit's engine, where a host calls the lifecycle methods itself, NUnit stands in a
+    /// made-up test whose id can differ between setup, the test and teardown. Every test there
+    /// shares one key instead, which holds as long as the host runs one test at a time on an
+    /// instance.
+    /// </remarks>
+    private static string CurrentTestId
+        => global::NUnit.Framework.Internal.TestExecutionContext.CurrentContext
+            is global::NUnit.Framework.Internal.TestExecutionContext.AdhocContext
+            ? OutsideNUnitTestId
+            : TestContext.CurrentContext.Test.ID;
+
+    private const string OutsideNUnitTestId = "";
 
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
@@ -62,74 +88,136 @@ public abstract class MotusTestBase
     [SetUp]
     public async Task SetUp()
     {
-        const int maxAttempts = 3;
-        for (int attempt = 1; ; attempt++)
+        var testId = CurrentTestId;
+
+        // Left by an earlier test under the same id whose teardown never ran. Its context is closed
+        // rather than handed to this test, and rather than holding one of the fixture's slots.
+        if (_tests.TryRemove(testId, out var abandoned))
+            await CloseContextQuietlyAsync(abandoned.Context);
+
+        var (context, page) = await OpenContextAsync();
+        var test = new TestState(context, page);
+        _tests[testId] = test;
+
+        try
         {
-            try
-            {
-                _context = await _fixture.NewContextAsync(ContextOptions);
-                _page = await _context.NewPageAsync();
-                break;
-            }
-            catch when (attempt < maxAttempts)
-            {
-                _context = null;
-                _page = null;
-                await Task.Delay(1000 * attempt);
-            }
+            var testMethodName = TestMethodNameContext.Current;
+
+            // NUnit's test name carries the arguments of a parameterized case, which keeps the
+            // artifacts of one case apart from those of the next.
+            var testName = testMethodName ?? TestContext.CurrentContext.Test.Name;
+            test.FailureTracing = new FailureTracing(
+                string.IsNullOrEmpty(testName) ? GetType().Name : $"{GetType().Name}.{testName}");
+            await test.FailureTracing.StartIfEnabledAsync(context);
+
+            var methodInfo = testMethodName is not null
+                ? GetType().GetMethod(testMethodName, BindingFlags.Public | BindingFlags.Instance)
+                : TestContext.CurrentContext.Test.Method?.MethodInfo;
+            var methodAttr = methodInfo?.GetCustomAttribute<PerformanceBudgetAttribute>();
+            var classAttr = GetType().GetCustomAttribute<PerformanceBudgetAttribute>();
+            var activeAttr = methodAttr ?? classAttr;
+            var budget = activeAttr?.ToBudget();
+            PerformanceBudgetContext.Push(budget);
+            PerformanceBudgetContext.SetBudget(page, budget);
         }
-
-        var testMethodName = TestMethodNameContext.Current;
-
-        // NUnit's test name carries the arguments of a parameterized case, which keeps the
-        // artifacts of one case apart from those of the next.
-        var testName = testMethodName ?? TestContext.CurrentContext.Test.Name;
-        _failureTracing = new FailureTracing(
-            string.IsNullOrEmpty(testName) ? GetType().Name : $"{GetType().Name}.{testName}");
-        await _failureTracing.StartIfEnabledAsync(_context);
-
-        var methodInfo = testMethodName is not null
-            ? GetType().GetMethod(testMethodName, BindingFlags.Public | BindingFlags.Instance)
-            : TestContext.CurrentContext.Test.Method?.MethodInfo;
-        var methodAttr = methodInfo?.GetCustomAttribute<PerformanceBudgetAttribute>();
-        var classAttr = GetType().GetCustomAttribute<PerformanceBudgetAttribute>();
-        var activeAttr = methodAttr ?? classAttr;
-        var budget = activeAttr?.ToBudget();
-        PerformanceBudgetContext.Push(budget);
-        PerformanceBudgetContext.SetBudget(_page, budget);
+        catch
+        {
+            // NUnit does not run the teardown of a setup that threw, so nothing else would close
+            // this context, and the next test under the same id must not be given it.
+            _tests.TryRemove(new KeyValuePair<string, TestState>(testId, test));
+            await CloseContextQuietlyAsync(context);
+            throw;
+        }
     }
 
     [TearDown]
     public async Task TearDown()
     {
-        if (_page is not null)
-            PerformanceBudgetContext.ClearBudget(_page);
+        var testId = CurrentTestId;
+        if (!_tests.TryGetValue(testId, out var test))
+        {
+            PerformanceBudgetContext.Clear();
+            return;
+        }
+
+        PerformanceBudgetContext.ClearBudget(test.Page);
         PerformanceBudgetContext.Clear();
 
-        if (_context is not null)
+        try
         {
-            try
+            var testFailed = TestContext.CurrentContext.Result.Outcome.Status == global::NUnit.Framework.Interfaces.TestStatus.Failed;
+            if (test.FailureTracing is not null)
             {
-                var testFailed = TestContext.CurrentContext.Result.Outcome.Status == global::NUnit.Framework.Interfaces.TestStatus.Failed;
-                if (_failureTracing is not null)
-                {
-                    await _failureTracing.StopAsync(_context, testFailed);
-                    ReportFailureArtifacts(_failureTracing);
-                }
-
-                await _fixture.CloseContextAsync(_context);
-            }
-            catch (Exception) when (_context is not null)
-            {
-                // Browser may have crashed or disconnected; swallow so we don't
-                // mask the original test failure with a cleanup exception.
-            }
-            finally
-            {
-                _context = null;
-                _page = null;
+                await test.FailureTracing.StopAsync(test.Context, testFailed);
+                ReportFailureArtifacts(test.FailureTracing);
             }
         }
+        catch (Exception)
+        {
+            // Browser may have crashed or disconnected; swallow so we don't
+            // mask the original test failure with a cleanup exception.
+        }
+        finally
+        {
+            // Closed even when tracing failed: this is the only place the context's slot goes back
+            // to the fixture. The test stays registered until then, so that Context still answers
+            // for it while its teardown runs.
+            await CloseContextQuietlyAsync(test.Context);
+            _tests.TryRemove(new KeyValuePair<string, TestState>(testId, test));
+        }
+    }
+
+    /// <summary>
+    /// Creates the test's context and page, riding through a browser restart.
+    /// </summary>
+    private async Task<(IBrowserContext Context, IPage Page)> OpenContextAsync()
+    {
+        // If Chrome crashed during a previous test, the fixture restarts it.
+        // Retry context and page creation to ride through the restart window.
+        const int maxAttempts = 3;
+        for (int attempt = 1; ; attempt++)
+        {
+            IBrowserContext? context = null;
+            try
+            {
+                context = await _fixture.NewContextAsync(ContextOptions);
+                return (context, await context.NewPageAsync());
+            }
+            catch
+            {
+                // A context created before the failure holds one of the fixture's slots, and the
+                // fixture hands out a fixed few. Dropping it without closing it retires that slot
+                // for the rest of the run.
+                if (context is not null)
+                    await CloseContextQuietlyAsync(context);
+
+                if (attempt >= maxAttempts)
+                    throw;
+
+                await Task.Delay(1000 * attempt);
+            }
+        }
+    }
+
+    private async Task CloseContextQuietlyAsync(IBrowserContext context)
+    {
+        try
+        {
+            await _fixture.CloseContextAsync(context);
+        }
+        catch (Exception)
+        {
+            // The context went with the browser it belonged to.
+        }
+    }
+
+    private sealed class TestState(IBrowserContext context, IPage page)
+    {
+        public IBrowserContext Context { get; } = context;
+
+        public IPage Page { get; } = page;
+
+        public FailureTracing? FailureTracing { get; set; }
     }
 
     /// <summary>

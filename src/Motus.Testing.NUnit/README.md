@@ -4,7 +4,7 @@ NUnit integration for the [Motus](https://github.com/DataficationSDK/Motus) brow
 
 ## Overview
 
-Provides `MotusTestBase`, a base class that launches a browser per fixture instance and creates an isolated `IBrowserContext` and `IPage` per test. Compatible with `[Parallelizable(ParallelScope.All)]`. Failure tracing is built in and captures a trace ZIP when a test fails, controlled by `motus.config.json` or the `MOTUS_FAILURES_TRACE` environment variable.
+Provides `MotusTestBase`, a base class that launches a browser per fixture instance and creates an isolated `IBrowserContext` and `IPage` per test. Compatible with `[Parallelizable(ParallelScope.All)]`: tests that run at the same time each get their own context and page. Fields a fixture declares itself are still shared by its tests, since NUnit runs them all on one instance. Failure tracing is built in and captures a trace ZIP when a test fails, controlled by `motus.config.json` or the `MOTUS_FAILURES_TRACE` environment variable.
 
 ## Installation
 
@@ -34,7 +34,7 @@ public class SearchTests : MotusTestBase
 
 ### Customization
 
-Override `LaunchOptions` or `ContextOptions` to configure the browser or viewport:
+Override `LaunchOptions` or `ContextOptions` to configure the browser or viewport. Without an override, each test's viewport is `context.viewport` from `motus.config.json`, or 1024x768 when the file sets none.
 
 ```csharp
 protected override LaunchOptions LaunchOptions => new() { Headless = false };

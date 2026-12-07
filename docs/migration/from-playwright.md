@@ -340,7 +340,7 @@ The key behavioral difference is that Motus shares a **single browser process** 
 | Member | Purpose |
 |---|---|
 | `LaunchOptions? LaunchOptions` | Override browser launch settings for the assembly |
-| `ContextOptions? ContextOptions` | Override per-test context settings (default viewport is 1024x768) |
+| `ContextOptions? ContextOptions` | Override per-test context settings (default viewport is `context.viewport` from `motus.config.json`, or 1024x768) |
 
 The `[Parallelize]` MSTest attribute is supported. Each parallel test worker receives its own context and page.
 

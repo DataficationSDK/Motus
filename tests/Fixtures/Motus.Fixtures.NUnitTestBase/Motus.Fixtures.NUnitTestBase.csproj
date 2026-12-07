@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- NUnit fixtures built on Motus.Testing.NUnit's MotusTestBase, for the tests of that base class
+       in Motus.Tests (NUnitMotusTestBaseIntegrationTests). Those tests run them through NUnit's own
+       in-process runner, which is how a suite meets the base class, or drive one instance by hand.
+
+       It is a plain library rather than a test project, with no test adapter, so dotnet test does
+       not run it directly: its fixtures launch a browser, and the job that runs the solution's tests
+       without a browser would pick them up. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NUnit" Version="4.3.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Motus.Testing.NUnit\Motus.Testing.NUnit.csproj" />
+  </ItemGroup>
+
+</Project>
