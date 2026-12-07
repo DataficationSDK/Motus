@@ -6,7 +6,9 @@ namespace Motus.Codegen.Emit;
 
 /// <summary>
 /// Emits the MotusPluginRegistry source with a module initializer
-/// that registers discovered plugins with the PluginDiscovery bridge.
+/// that adds the discovered plugins to the PluginDiscovery bridge.
+/// Registration is additive, so each assembly's registry contributes
+/// its plugins without replacing those of another assembly.
 /// </summary>
 internal static class PluginRegistryEmitter
 {
@@ -25,23 +27,14 @@ internal static class PluginRegistryEmitter
         sb.AppendLine("    [ModuleInitializer]");
         sb.AppendLine("    internal static void Register()");
         sb.AppendLine("    {");
-        sb.AppendLine("        PluginDiscovery.Factory = static () =>");
-
-        if (plugins.Count == 0)
+        sb.AppendLine("        PluginDiscovery.Register(static () =>");
+        sb.AppendLine("            new IPlugin[]");
+        sb.AppendLine("            {");
+        foreach (var plugin in plugins)
         {
-            sb.AppendLine("            System.Array.Empty<IPlugin>();");
+            sb.AppendLine($"                new global::{plugin.FullyQualifiedName}(),");
         }
-        else
-        {
-            sb.AppendLine("            new IPlugin[]");
-            sb.AppendLine("            {");
-            foreach (var plugin in plugins)
-            {
-                sb.AppendLine($"                new global::{plugin.FullyQualifiedName}(),");
-            }
-            sb.AppendLine("            };");
-        }
-
+        sb.AppendLine("            });");
         sb.AppendLine("    }");
         sb.AppendLine("}");
 

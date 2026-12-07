@@ -113,6 +113,10 @@ public sealed class PluginDiscoveryGenerator : IIncrementalGenerator
                 validPlugins.Add(new PluginTypeInfo(fqn, symbol.ContainingAssembly.Name));
             }
 
+            // A compilation with no plugins gets no registry, so it adds nothing to discovery.
+            if (validPlugins.Count == 0)
+                return;
+
             var source = PluginRegistryEmitter.Emit(validPlugins);
             spc.AddSource("MotusPluginRegistry.g.cs", SourceText.From(source, Encoding.UTF8));
         });

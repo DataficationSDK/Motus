@@ -39,14 +39,45 @@ public class PluginDiscoveryGeneratorTests
     }
 
     [TestMethod]
-    public void NoPlugins_GeneratesEmptyRegistry()
+    public void NoPlugins_GeneratesNoRegistry()
     {
+        // A registry for a compilation without plugins would add nothing to discovery.
         var result = RunGenerator("namespace Test { class Foo { } }");
 
+        Assert.AreEqual(0, result.GeneratedTrees.Length);
+    }
+
+    [TestMethod]
+    public void SingleValidPlugin_RegistersWithPluginDiscovery()
+    {
+        var source = """
+            using System.Threading.Tasks;
+            using Motus.Abstractions;
+
+            namespace Test;
+
+            [MotusPlugin]
+            public class MyPlugin : IPlugin
+            {
+                public string PluginId => "my-plugin";
+                public string Name => "My Plugin";
+                public string Version => "1.0.0";
+                public string? Author => null;
+                public string? Description => null;
+                public Task OnLoadedAsync(IPluginContext context) => Task.CompletedTask;
+                public Task OnUnloadedAsync() => Task.CompletedTask;
+            }
+            """;
+
+        var result = RunGenerator(source);
+
         Assert.AreEqual(1, result.GeneratedTrees.Length);
-        var source = result.GeneratedTrees[0].ToString();
-        StringAssert.Contains(source, "MotusPluginRegistry");
-        StringAssert.Contains(source, "Array.Empty<IPlugin>()");
+        var generated = result.GeneratedTrees[0].ToString();
+        StringAssert.Contains(generated, "MotusPluginRegistry");
+        StringAssert.Contains(generated, "[ModuleInitializer]");
+        StringAssert.Contains(generated, "PluginDiscovery.Register(static () =>");
+        Assert.IsFalse(generated.Contains("PluginDiscovery.Factory"),
+            "Generated code must add to the registry, not replace the factory another assembly set.");
     }
 
     [TestMethod]
@@ -141,10 +172,9 @@ public class PluginDiscoveryGeneratorTests
             """;
 
         var result = RunGenerator(source);
-        var generated = result.GeneratedTrees[0].ToString();
 
-        // Should not include the abstract class
-        Assert.IsFalse(generated.Contains("AbstractPlugin"));
+        // The abstract class is skipped, which leaves no plugins and so no registry
+        Assert.AreEqual(0, result.GeneratedTrees.Length);
 
         // Should emit MOTUS001 warning
         var warnings = result.Diagnostics.Where(d => d.Id == "MOTUS001").ToList();
@@ -164,9 +194,8 @@ public class PluginDiscoveryGeneratorTests
             """;
 
         var result = RunGenerator(source);
-        var generated = result.GeneratedTrees[0].ToString();
 
-        Assert.IsFalse(generated.Contains("NotAPlugin"));
+        Assert.AreEqual(0, result.GeneratedTrees.Length);
 
         var warnings = result.Diagnostics.Where(d => d.Id == "MOTUS002").ToList();
         Assert.AreEqual(1, warnings.Count);
@@ -196,9 +225,8 @@ public class PluginDiscoveryGeneratorTests
             """;
 
         var result = RunGenerator(source);
-        var generated = result.GeneratedTrees[0].ToString();
 
-        Assert.IsFalse(generated.Contains("NeedsArgPlugin"));
+        Assert.AreEqual(0, result.GeneratedTrees.Length);
 
         var warnings = result.Diagnostics.Where(d => d.Id == "MOTUS003").ToList();
         Assert.AreEqual(1, warnings.Count);
@@ -227,9 +255,8 @@ public class PluginDiscoveryGeneratorTests
             """;
 
         var result = RunGenerator(source);
-        var generated = result.GeneratedTrees[0].ToString();
 
-        Assert.IsFalse(generated.Contains("GenericPlugin"));
+        Assert.AreEqual(0, result.GeneratedTrees.Length);
 
         var warnings = result.Diagnostics.Where(d => d.Id == "MOTUS004").ToList();
         Assert.AreEqual(1, warnings.Count);
