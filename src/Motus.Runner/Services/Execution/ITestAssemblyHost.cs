@@ -75,6 +75,12 @@ internal sealed record TestCaseReport(
     [JsonIgnore]
     public TimeSpan Duration => TimeSpan.FromMilliseconds(DurationMs);
 
+    /// <summary>
+    /// How many of <see cref="Violations"/> fail the test, as the suite's audit hook decided from the
+    /// accessibility options it ran with. Null when the suite's Motus does not report it.
+    /// </summary>
+    public JsonElement? AccessibilityEnforcement { get; init; }
+
     /// <summary>A failed run that never reached the test.</summary>
     public static TestCaseReport NotRun(string fullName, string message)
         => new(fullName, false, 0, message, null);
@@ -94,6 +100,9 @@ internal static class TestCaseReportExtras
 
     public static CoverageData? Coverage(TestCaseReport? report)
         => Read<CoverageData>(report?.Coverage);
+
+    public static AccessibilityEnforcementResult? AccessibilityEnforcement(TestCaseReport? report)
+        => Read<AccessibilityEnforcementResult>(report?.AccessibilityEnforcement);
 
     private static T? Read<T>(JsonElement? json) where T : class
     {

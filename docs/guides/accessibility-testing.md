@@ -156,17 +156,37 @@ var options = new LaunchOptions
 | Property | Type | Default | Description |
 |---|---|---|---|
 | `Enable` | `bool` | `false` | Master switch for the audit hook. |
-| `Mode` | `AccessibilityMode` | `Enforce` | `Off` disables auditing. `Warn` logs violations without failing tests. `Enforce` fails tests that accumulate error-severity violations. |
+| `Mode` | `AccessibilityMode` | `Enforce` | `Off` disables auditing, even when `Enable` is `true`. `Warn` logs violations without failing tests. `Enforce` fails tests that accumulate error-severity violations, and warning-severity ones while `IncludeWarnings` is `true`. |
 | `AuditAfterNavigation` | `bool` | `true` | Run an audit after each navigation. |
 | `AuditAfterActions` | `bool` | `false` | Run an audit after `click`, `fill`, and `selectOption`. |
 | `IncludeWarnings` | `bool` | `true` | Count warning-severity findings as failures when `Mode` is `Enforce`. |
 | `SkipRules` | `IReadOnlyList<string>?` | `null` | Rule IDs excluded from every audit. |
 
+Because `Mode` defaults to `Enforce` and `IncludeWarnings` to `true`, setting `Enable = true` alone fails a test on any error or warning the hook finds. Set `Mode = AccessibilityMode.Warn` to collect findings without failing anything.
+
+### Where enforcement happens
+
+The hook decides which violations count against a test, from the options the browser was launched with, wherever they came from. What fails the test depends on how the tests run:
+
+- **`dotnet test` with `MotusTestBase` (MSTest or NUnit):** the base class fails the test from its cleanup, after the test's context has been closed. The failure message lists every violation that counted.
+- **`dotnet test` with the xUnit `BrowserContextFixture`:** xUnit tells a fixture nothing about individual tests, so the fixture acts when it is disposed. Used as a class fixture, that is after the last test of the class, and the failure is reported against the class rather than the test that met the violation. To enforce per test, create the fixture in the test class and call its `InitializeAsync` and `DisposeAsync` from the class's own `IAsyncLifetime` methods.
+- **`motus run`:** the runner fails the test with `Accessibility enforcement failed: ...` and the base classes leave it to the runner, so a failure is reported once.
+
+A test that drives its own browser without one of these base classes or fixtures is not failed by the hook; call `ToPassAccessibilityAuditAsync` in the test instead.
+
 ---
 
 ## CLI Integration
 
-The `motus run` command accepts an `--a11y` flag that enables the audit hook and sets the violation handling mode for the entire test run. When `--a11y` is provided, the CLI sets the `MOTUS_ACCESSIBILITY_ENABLE` and `MOTUS_ACCESSIBILITY_MODE` environment variables before test execution begins.
+The `motus run` command accepts an `--a11y` flag that sets the violation handling mode for the entire test run: `off`, `warn` or `enforce`. Any other value stops the run with an error and exit code `1`. When `--a11y` is provided, the CLI sets `MOTUS_ACCESSIBILITY_MODE` before test execution begins, and for `warn` and `enforce` also sets `MOTUS_ACCESSIBILITY_ENABLE`. The flag therefore outranks `motus.config.json`, and `LaunchOptions.Accessibility` set in code outranks the flag.
+
+### Off
+
+Switch the audits off for this run, even when `motus.config.json` enables them.
+
+```sh
+motus run MyTests.dll --a11y off
+```
 
 ### Warn mode
 
@@ -178,13 +198,13 @@ motus run MyTests.dll --a11y warn
 
 ### Enforce mode
 
-Fail any test that accumulates one or more `Error`-severity violations detected by the hook. Tests that already fail for other reasons are not double-counted.
+Fail any test that accumulates one or more `Error`-severity violations detected by the hook, and any that accumulates `Warning`-severity ones unless `accessibility.includeWarnings` is `false`. Tests that already fail for other reasons are not double-counted.
 
 ```sh
 motus run MyTests.dll --a11y enforce
 ```
 
-When `--a11y` is omitted, the audit hook is not activated by the CLI regardless of any `motus.config.json` setting. To enable the hook through the config file, set `accessibility.enable` to `true` and omit the CLI flag entirely.
+When `--a11y` is omitted, the CLI leaves the audits to `motus.config.json` and to options set in code, and `accessibility.mode` there decides what fails, exactly as it does under `dotnet test`.
 
 ---
 
@@ -208,7 +228,7 @@ The `accessibility` section of `motus.config.json` maps directly to `Accessibili
 | Property | Type | Default | Description |
 |---|---|---|---|
 | `enable` | `bool` | `false` | Master switch for the accessibility audit hook. |
-| `mode` | `string` | `"Enforce"` | Violation handling mode. Accepted values: `Off`, `Warn`, `Enforce`. |
+| `mode` | `string` | `"Enforce"` | Violation handling mode. Accepted values: `Off`, `Warn`, `Enforce`, in any case. A value that names no mode keeps the default. |
 | `auditAfterNavigation` | `bool` | `true` | Run an audit after each page navigation. |
 | `auditAfterActions` | `bool` | `false` | Run an audit after mutating actions such as click, fill, and selectOption. |
 | `includeWarnings` | `bool` | `true` | Treat warning-severity findings as failures alongside errors when mode is `Enforce`. |
@@ -317,7 +337,7 @@ Violations are collected per test and rendered as a dedicated accessibility find
 
 ### JUnit reporter
 
-Violations are collected per test and appended to the `<failure>` or `<system-out>` element for the corresponding `<testcase>` entry.
+Violations are collected per test and never add a `<failure>` of their own, so the file fails exactly the tests the run failed. For a test that failed, they are appended to its `<failure>` element; for a test that passed, as in warn mode, they go to its `<system-out>`.
 
 ### TRX reporter
 

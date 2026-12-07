@@ -129,13 +129,66 @@ public class JUnitReporterTests
         Assert.IsTrue(sysOut.Value.Contains("/tmp/trace.zip"));
     }
 
+    /// <summary>
+    /// A test the run passed stays passed in the file: a &lt;failure&gt; is what CI counts, so the
+    /// violations of a passing test go to its output, as warn mode promises.
+    /// </summary>
     [TestMethod]
-    public async Task AccessibilityViolations_AddFailureElement()
+    public async Task AccessibilityViolations_OnAPassingTest_GoToSystemOut()
     {
         var reporter = new JUnitReporter(_outputPath);
 
         var testInfo = new TestInfo("Ns.A11yTest", "Suite1");
         await reporter.OnTestEndAsync(testInfo, new TestResult("Ns.A11yTest", true, 100));
+        await ReportTwoViolationsAsync(reporter, testInfo);
+        await reporter.OnTestRunEndAsync(new TestRunSummary("Suite1", 1, 0, 0, 100));
+
+        var testCase = XDocument.Load(_outputPath).Descendants("testcase").First();
+        Assert.IsNull(testCase.Element("failure"));
+        var sysOut = testCase.Element("system-out")!;
+        StringAssert.Contains(sysOut.Value, "2 accessibility violation(s):");
+        StringAssert.Contains(sysOut.Value, "[Error] a11y-alt-text: Image missing alt text (img.hero)");
+        StringAssert.Contains(sysOut.Value, "[Warning] a11y-heading: Bad heading hierarchy");
+    }
+
+    /// <summary>A test the run failed carries one &lt;failure&gt;, with the violations added to it.</summary>
+    [TestMethod]
+    public async Task AccessibilityViolations_OnAFailingTest_JoinItsFailure()
+    {
+        var reporter = new JUnitReporter(_outputPath);
+
+        var testInfo = new TestInfo("Ns.A11yTest", "Suite1");
+        await reporter.OnTestEndAsync(testInfo, new TestResult("Ns.A11yTest", false, 100,
+            "Accessibility enforcement failed: 1 error-severity and 1 warning-severity violation(s) detected.", "at Ns.A11yTest"));
+        await ReportTwoViolationsAsync(reporter, testInfo);
+        await reporter.OnTestRunEndAsync(new TestRunSummary("Suite1", 0, 1, 0, 100));
+
+        var testCase = XDocument.Load(_outputPath).Descendants("testcase").First();
+        var failure = testCase.Elements("failure").Single();
+        StringAssert.StartsWith(failure.Attribute("message")!.Value, "Accessibility enforcement failed");
+        StringAssert.StartsWith(failure.Value, "at Ns.A11yTest");
+        StringAssert.Contains(failure.Value, "[Error] a11y-alt-text: Image missing alt text (img.hero)");
+        StringAssert.Contains(failure.Value, "[Warning] a11y-heading: Bad heading hierarchy");
+        Assert.IsNull(testCase.Element("system-out"));
+    }
+
+    [TestMethod]
+    public async Task AccessibilityViolations_AndAttachments_ShareOneSystemOut()
+    {
+        var reporter = new JUnitReporter(_outputPath);
+
+        var testInfo = new TestInfo("Ns.A11yTest", "Suite1");
+        await reporter.OnTestEndAsync(testInfo, new TestResult("Ns.A11yTest", true, 100, Attachments: ["/tmp/trace.zip"]));
+        await ReportTwoViolationsAsync(reporter, testInfo);
+        await reporter.OnTestRunEndAsync(new TestRunSummary("Suite1", 1, 0, 0, 100));
+
+        var sysOut = XDocument.Load(_outputPath).Descendants("testcase").First().Elements("system-out").Single();
+        StringAssert.Contains(sysOut.Value, "[Error] a11y-alt-text");
+        StringAssert.Contains(sysOut.Value, "/tmp/trace.zip");
+    }
+
+    private static async Task ReportTwoViolationsAsync(JUnitReporter reporter, TestInfo testInfo)
+    {
         await reporter.OnAccessibilityViolationAsync(
             new AccessibilityViolation("a11y-alt-text", AccessibilityViolationSeverity.Error,
                 "Image missing alt text", null, null, null, "img.hero"),
@@ -144,15 +197,6 @@ public class JUnitReporterTests
             new AccessibilityViolation("a11y-heading", AccessibilityViolationSeverity.Warning,
                 "Bad heading hierarchy", null, null, null, null),
             testInfo);
-        await reporter.OnTestRunEndAsync(new TestRunSummary("Suite1", 1, 0, 0, 100));
-
-        var doc = XDocument.Load(_outputPath);
-        var failure = doc.Descendants("testcase").First().Element("failure")!;
-        Assert.AreEqual("accessibility", failure.Attribute("type")!.Value);
-        Assert.AreEqual("2 accessibility violation(s)", failure.Attribute("message")!.Value);
-        Assert.IsTrue(failure.Value.Contains("[Error] a11y-alt-text"));
-        Assert.IsTrue(failure.Value.Contains("[Warning] a11y-heading"));
-        Assert.IsTrue(failure.Value.Contains("(img.hero)"));
     }
 
     [TestMethod]

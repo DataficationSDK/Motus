@@ -51,7 +51,7 @@ motus run bin/Release/net10.0/MyTests.dll --shard 1/4 --retries 2
 | `--reporter` | `console` | Output format: `console`, `junit:<path>`, `html:<path>`, `trx:<path>`. Repeat for more than one. Without it, the `reporter` section of `motus.config.json` chooses, then the console. |
 | `--workers` | `auto` | Parallel workers. `auto` uses the processor count. |
 | `--visual` | `false` | Launch the visual runner on port 5100 instead of running in the terminal. |
-| `--a11y` | none | Run accessibility audits: `warn` reports violations, `enforce` also fails tests with error-severity violations. |
+| `--a11y` | none | Accessibility audits for the run: `off` switches them off, `warn` reports violations, `enforce` also fails tests with error-severity violations, and with warning-severity ones unless `accessibility.includeWarnings` is `false`. Outranks `accessibility.mode` in `motus.config.json`; options set in code outrank it. Any other value stops the run with exit code `1`. |
 | `--perf-budget` | `false` | Enforce the performance budget from configuration. |
 | `--coverage` | none | Collect coverage and report it: `console`, `html:<dir>`, `cobertura:<path>`. Repeat for more than one. |
 | `--retries` | `0` | Extra attempts for a failing test. |

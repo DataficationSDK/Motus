@@ -21,10 +21,12 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Motus.Tests" />
-    <!-- The framework packages' base classes share the defaults they give a test's context. -->
+    <!-- The framework packages' base classes and fixtures share the defaults they give a test's
+         context and the accessibility check they make when a test is cleaned up. -->
     <InternalsVisibleTo Include="Motus.Testing.MSTest" />
     <InternalsVisibleTo Include="Motus.Testing.MSTest.v4" />
     <InternalsVisibleTo Include="Motus.Testing.NUnit" />
+    <InternalsVisibleTo Include="Motus.Testing.xUnit" />
   </ItemGroup>
 
   <ItemGroup>

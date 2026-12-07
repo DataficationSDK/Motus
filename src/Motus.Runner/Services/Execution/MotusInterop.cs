@@ -65,6 +65,18 @@ internal static class MotusInterop
     }
 
     /// <summary>
+    /// How many of the violations collected so far fail the test, as the suite's audit hook decided
+    /// from the accessibility options it ran with. Null when the suite's Motus does not report it,
+    /// and then the runner decides from <c>--a11y</c> alone. Read it before <see cref="EndCollecting"/>.
+    /// </summary>
+    public static JsonElement? AccessibilityEnforcement()
+    {
+        JsonElement? enforcement = null;
+        Guard("accessibility enforcement settings", () => enforcement = AccessibilityEnforcementCore());
+        return enforcement;
+    }
+
+    /// <summary>
     /// True when the exception chain says the browser connection was lost, which the default retry
     /// policy re-runs. Falls back to the exceptions' type names on a Motus without these types.
     /// </summary>
@@ -141,6 +153,12 @@ internal static class MotusInterop
         var violations = AccessibilityViolationSink.End();
         return violations.Count > 0 ? JsonSerializer.SerializeToElement(violations, TestHostJson.Options) : null;
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static JsonElement? AccessibilityEnforcementCore()
+        => AccessibilityViolationSink.Enforcement() is { } enforcement
+            ? JsonSerializer.SerializeToElement(enforcement, TestHostJson.Options)
+            : null;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static JsonElement? EndMetricsCore()

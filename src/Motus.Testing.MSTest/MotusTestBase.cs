@@ -207,6 +207,9 @@ public abstract class MotusTestBase
     [TestCleanup]
     public async Task MotusTestCleanup()
     {
+        // Read while the context is still open, and thrown only once it has been given back.
+        var accessibilityFailure = AccessibilityEnforcementCheck.Evaluate(_context);
+
         if (_page is not null)
             PerformanceBudgetContext.ClearBudget(_page);
         PerformanceBudgetContext.Clear();
@@ -228,7 +231,12 @@ public abstract class MotusTestBase
                 // mask the original test failure with a cleanup exception.
             }
 
-            await TestReporting.TestEndedAsync(Context, TestContext?.CurrentTestOutcome == UnitTestOutcome.Passed).ConfigureAwait(false);
+            // A test that failed only on its accessibility audit is reported as failed, for that cause.
+            var testPassed = TestContext?.CurrentTestOutcome == UnitTestOutcome.Passed;
+            await TestReporting.TestEndedAsync(
+                Context,
+                testPassed && accessibilityFailure is null,
+                testPassed ? accessibilityFailure?.Message : null).ConfigureAwait(false);
 
             try
             {
@@ -247,6 +255,9 @@ public abstract class MotusTestBase
                 _page = null;
             }
         }
+
+        if (accessibilityFailure is not null)
+            throw accessibilityFailure;
     }
 
     /// <summary>

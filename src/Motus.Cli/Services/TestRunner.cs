@@ -211,16 +211,14 @@ public sealed class TestRunner(int maxWorkers)
                     }
                 }
 
-                // In enforce mode, override a passing test to failed when Error violations exist
+                // Override a passing test to failed when violations count against it
                 if (result.Passed
-                    && string.Equals(a11yMode, "enforce", StringComparison.OrdinalIgnoreCase)
-                    && violations.Any(v => v.Severity == AccessibilityViolationSeverity.Error))
+                    && AccessibilityFailure(TestCaseReportExtras.AccessibilityEnforcement(report), violations, a11yMode) is { } a11yFailure)
                 {
-                    var count = violations.Count(v => v.Severity == AccessibilityViolationSeverity.Error);
                     result = result with
                     {
                         Passed = false,
-                        ErrorMessage = $"Accessibility enforcement failed: {count} error-severity violation(s) detected.",
+                        ErrorMessage = a11yFailure,
                     };
                 }
 
@@ -361,6 +359,34 @@ public sealed class TestRunner(int maxWorkers)
         if (report.Passed)
             return false;
         return policy == RetryPolicy.Flake || report.TransientFailure;
+    }
+
+    /// <summary>
+    /// The message a test fails with because of its accessibility violations, or null when none
+    /// count against it.
+    /// </summary>
+    /// <remarks>
+    /// The suite's audit hook decides, from the options it ran with: those set in code, else
+    /// <c>--a11y</c> through the environment, else motus.config.json. A suite on a Motus that does not
+    /// report that decision is judged by <c>--a11y enforce</c> alone, on error-severity violations.
+    /// </remarks>
+    internal static string? AccessibilityFailure(
+        AccessibilityEnforcementResult? enforcement,
+        IReadOnlyList<AccessibilityViolation> violations,
+        string? a11yMode)
+    {
+        if (enforcement is not null)
+        {
+            return enforcement.Failed
+                ? AccessibilityEnforcement.FailureMessage(enforcement.Errors, enforcement.Warnings)
+                : null;
+        }
+
+        if (!string.Equals(a11yMode, "enforce", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var errors = violations.Count(v => v.Severity == AccessibilityViolationSeverity.Error);
+        return errors > 0 ? AccessibilityEnforcement.FailureMessage(errors, 0) : null;
     }
 
     /// <summary>

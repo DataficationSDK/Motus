@@ -88,3 +88,39 @@ public class ReportedFixture : MotusTestBase
         public Task OnTestRunEndAsync(TestRunSummary summary) => Task.CompletedTask;
     }
 }
+
+/// <summary>
+/// A fixture whose browser enforces accessibility audits, with a plugin whose reporter records
+/// whether each test passed, driven by hand like <see cref="HandDrivenFixture"/> so that its
+/// teardown can be watched failing.
+/// </summary>
+public class EnforcingAccessibilityFixture : MotusTestBase
+{
+    protected override LaunchOptions? LaunchOptions => new()
+    {
+        Accessibility = new AccessibilityOptions { Enable = true, Mode = AccessibilityMode.Enforce },
+        Plugins = [new ReportingPlugin()],
+    };
+
+    /// <summary>Whether each test that ended was reported to plugin reporters as passed.</summary>
+    public static ConcurrentQueue<bool> Reported { get; } = new();
+
+    public IPage CurrentPage => Page;
+
+    public IBrowser FixtureBrowser => Browser;
+
+    private sealed class ReportingPlugin : IPlugin, IReporter
+    {
+        public string PluginId => "fixtures.accessibility-reporting";
+        public string Name => "Accessibility reporting";
+        public string Version => "1.0.0";
+        public string? Author => null;
+        public string? Description => null;
+        public Task OnLoadedAsync(IPluginContext context) { context.RegisterReporter(this); return Task.CompletedTask; }
+        public Task OnUnloadedAsync() => Task.CompletedTask;
+        public Task OnTestRunStartAsync(TestSuiteInfo suite) => Task.CompletedTask;
+        public Task OnTestStartAsync(TestInfo test) => Task.CompletedTask;
+        public Task OnTestEndAsync(TestInfo test, TestResult result) { Reported.Enqueue(result.Passed); return Task.CompletedTask; }
+        public Task OnTestRunEndAsync(TestRunSummary summary) => Task.CompletedTask;
+    }
+}

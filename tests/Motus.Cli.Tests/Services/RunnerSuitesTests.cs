@@ -280,6 +280,25 @@ public class RunnerSuitesTests
         Assert.AreEqual(runnable, result.Passed, reporter.Failures);
     }
 
+    /// <summary>
+    /// Under motus run an xUnit test on BrowserContextFixture is judged by the runner, from the mode
+    /// its browser was launched with: enforce fails it, and warn passes it with the violation reported.
+    /// </summary>
+    [TestMethod]
+    [TestCategory("Integration")]
+    public async Task XunitBrowserContextFixture_ViolationsAreJudgedByTheRunner()
+    {
+        var (tests, result, reporter) = await RunAsync(XunitSuitePath, "RunnerSuites.xUnit.Accessibility.", workers: 1);
+
+        Assert.AreEqual(2, tests.Count, string.Join(" | ", tests.Select(t => t.FullName)));
+        Assert.AreEqual(1, result.Failed, reporter.Failures);
+        Assert.AreEqual(1, result.Passed, reporter.Failures);
+        Assert.AreEqual(
+            "Accessibility enforcement failed: 1 error-severity violation(s) detected.",
+            reporter.ErrorOf("EnforceTests.ImageWithoutAlt"));
+        CollectionAssert.Contains(reporter.ViolationsOf("WarnTests.ImageWithoutAlt"), "a11y-alt-text");
+    }
+
     [TestMethod]
     public async Task AssemblyWithNoTests_FailsTheRun()
     {
@@ -345,9 +364,23 @@ public class RunnerSuitesTests
         return Path.GetFullPath(Path.Combine(output, $"net{Environment.Version.Major}.0", fileName));
     }
 
-    private sealed class RecordingReporter : IReporter
+    private sealed class RecordingReporter : IReporter, IAccessibilityReporter
     {
         private readonly Dictionary<string, string?> _errors = new(StringComparer.Ordinal);
+        private readonly List<(string Test, string RuleId)> _violations = [];
+
+        public List<string> ViolationsOf(string classAndMethod)
+        {
+            lock (_violations)
+                return _violations.Where(v => v.Test.EndsWith("." + classAndMethod, StringComparison.Ordinal)).Select(v => v.RuleId).ToList();
+        }
+
+        public Task OnAccessibilityViolationAsync(AccessibilityViolation violation, TestInfo test)
+        {
+            lock (_violations)
+                _violations.Add((test.TestName, violation.RuleId));
+            return Task.CompletedTask;
+        }
 
         public string Failures
         {

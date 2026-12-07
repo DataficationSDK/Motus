@@ -23,7 +23,7 @@ public static class RunCommand
         };
         var workersOpt = new Option<string>("--workers") { Description = "Number of parallel workers (or 'auto')", DefaultValueFactory = _ => "auto" };
         var visualOpt = new Option<bool>("--visual") { Description = "Launch visual test runner" };
-        var a11yOpt = new Option<string?>("--a11y") { Description = "Enable accessibility audits (warn or enforce)" };
+        var a11yOpt = new Option<string?>("--a11y") { Description = "Accessibility audits for this run: off, warn or enforce. Outranks motus.config.json; options set in code outrank it." };
         var perfBudgetOpt = new Option<bool>("--perf-budget") { Description = "Enable performance budget enforcement from config" };
         var coverageOpt = new Option<string[]?>("--coverage")
         {
@@ -93,7 +93,16 @@ public static class RunCommand
             // and the flag does nothing at all.
             if (a11yMode is not null)
             {
-                Environment.SetEnvironmentVariable("MOTUS_ACCESSIBILITY_ENABLE", "true");
+                a11yMode = a11yMode.ToLowerInvariant();
+                if (a11yMode is not ("off" or "warn" or "enforce"))
+                {
+                    Console.Error.WriteLine($"Error: Unknown --a11y '{parseResult.GetValue(a11yOpt)}'. Use 'off', 'warn' or 'enforce'.");
+                    return 1;
+                }
+
+                // Off switches the audits off, so it must not be the one value that turns them on.
+                if (a11yMode != "off")
+                    Environment.SetEnvironmentVariable("MOTUS_ACCESSIBILITY_ENABLE", "true");
                 Environment.SetEnvironmentVariable("MOTUS_ACCESSIBILITY_MODE", a11yMode);
             }
 

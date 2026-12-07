@@ -108,7 +108,7 @@ internal sealed class InProcessTestHost : ITestAssemblyHost
             await shared.Gate.WaitAsync(CancellationToken.None);
 
         TestCaseRunResult run;
-        JsonElement? violations, metrics, coverage;
+        JsonElement? violations, metrics, coverage, accessibilityEnforcement;
         NUnitTestContext? nunitContext = null;
         try
         {
@@ -138,6 +138,9 @@ internal sealed class InProcessTestHost : ITestAssemblyHost
                 disposeInstance: shared?.DisposesInstance ?? true,
                 onOutcome: nunitContext is null ? null : nunitContext.SetOutcome);
 
+            // Read after the test and its cleanup have run, and before the collection ends, which
+            // clears it.
+            accessibilityEnforcement = MotusInterop.AccessibilityEnforcement();
             (violations, metrics, coverage) = MotusInterop.EndCollecting();
 
             if (shared is not null)
@@ -158,7 +161,10 @@ internal sealed class InProcessTestHost : ITestAssemblyHost
             MotusInterop.IsBrowserLost(run.Failure),
             violations,
             metrics,
-            coverage);
+            coverage)
+        {
+            AccessibilityEnforcement = accessibilityEnforcement,
+        };
     }
 
     public async Task CleanupAsync(CancellationToken cancellationToken = default)

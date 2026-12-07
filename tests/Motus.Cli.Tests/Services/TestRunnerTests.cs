@@ -307,8 +307,38 @@ public class TestRunnerTests
         Assert.AreEqual(0, result.Failed);
     }
 
+    /// <summary>
+    /// The audit hook decides from the options in effect, wherever they were set, so violations
+    /// it counted fail the test even when the run was given no --a11y at all.
+    /// </summary>
     [TestMethod]
-    public async Task EnforceMode_FailsPassingTestWithErrorViolations()
+    public async Task CountedViolations_FailPassingTest()
+    {
+        var tests = new List<DiscoveredTest>
+        {
+            MakeTest(typeof(ViolationProducingFixture), nameof(ViolationProducingFixture.TestThatProducesCountedViolations)),
+        };
+
+        var reporter = new A11yRecordingReporter();
+        var runner = new TestRunner(1);
+        var result = await runner.RunAsync(tests, reporter, a11yMode: null);
+
+        Assert.AreEqual(1, result.Failed,
+            "Test should fail when the hook counted violations against it.");
+        Assert.AreEqual(0, result.Passed);
+        Assert.AreEqual(
+            "Accessibility enforcement failed: 1 error-severity and 1 warning-severity violation(s) detected.",
+            reporter.Results.Single().ErrorMessage);
+        Assert.IsTrue(reporter.ViolationCalls.Count > 0,
+            "Violations should be dispatched to IAccessibilityReporter.");
+    }
+
+    /// <summary>
+    /// Options set in code outrank --a11y, so violations the hook did not count leave the test
+    /// passing even under --a11y enforce.
+    /// </summary>
+    [TestMethod]
+    public async Task EnforceFlag_DoesNotOverrideTheHooksDecision()
     {
         var tests = new List<DiscoveredTest>
         {
@@ -319,11 +349,32 @@ public class TestRunnerTests
         var runner = new TestRunner(1);
         var result = await runner.RunAsync(tests, reporter, a11yMode: "enforce");
 
-        Assert.AreEqual(1, result.Failed,
-            "Test should fail in enforce mode when Error-severity violations are present.");
-        Assert.AreEqual(0, result.Passed);
+        Assert.AreEqual(1, result.Passed,
+            "Test should pass when the hook counted none of its violations.");
         Assert.IsTrue(reporter.ViolationCalls.Count > 0,
             "Violations should be dispatched to IAccessibilityReporter.");
+    }
+
+    /// <summary>
+    /// A suite on a Motus that does not report the hook's decision is judged as before: by
+    /// --a11y enforce alone, on error-severity violations.
+    /// </summary>
+    [TestMethod]
+    public void WithoutTheHooksDecision_FallsBackToTheA11yFlag()
+    {
+        IReadOnlyList<AccessibilityViolation> errorAndWarning =
+        [
+            new("a11y-alt-text", AccessibilityViolationSeverity.Error, "Image missing alt text", null, null, null, null),
+            new("a11y-missing-landmark", AccessibilityViolationSeverity.Warning, "No main", null, null, null, null),
+        ];
+        IReadOnlyList<AccessibilityViolation> warningOnly = [errorAndWarning[1]];
+
+        Assert.AreEqual(
+            "Accessibility enforcement failed: 1 error-severity violation(s) detected.",
+            TestRunner.AccessibilityFailure(null, errorAndWarning, "enforce"));
+        Assert.IsNull(TestRunner.AccessibilityFailure(null, warningOnly, "enforce"));
+        Assert.IsNull(TestRunner.AccessibilityFailure(null, errorAndWarning, "warn"));
+        Assert.IsNull(TestRunner.AccessibilityFailure(null, errorAndWarning, null));
     }
 
     [TestMethod]
@@ -369,6 +420,17 @@ public class TestRunnerTests
             AccessibilityViolationSink.Add(new AccessibilityViolation(
                 "a11y-alt-text", AccessibilityViolationSeverity.Error,
                 "Image missing alt text", null, null, null, "img.hero"));
+        }
+
+        public void TestThatProducesCountedViolations()
+        {
+            // As the hook does in Enforce mode, where it counts errors and, by default, warnings
+            AccessibilityViolationSink.Add(new AccessibilityViolation(
+                "a11y-alt-text", AccessibilityViolationSeverity.Error,
+                "Image missing alt text", null, null, null, "img.hero"), counts: true);
+            AccessibilityViolationSink.Add(new AccessibilityViolation(
+                "a11y-missing-landmark", AccessibilityViolationSeverity.Warning,
+                "Page has no main landmark", null, null, null, null), counts: true);
         }
     }
 
@@ -607,10 +669,17 @@ public class TestRunnerTests
     private sealed class A11yRecordingReporter : IReporter, IAccessibilityReporter
     {
         internal List<(string RuleId, string TestName)> ViolationCalls { get; } = [];
+        internal List<Motus.Abstractions.TestResult> Results { get; } = [];
 
         public Task OnTestRunStartAsync(TestSuiteInfo suite) => Task.CompletedTask;
         public Task OnTestStartAsync(TestInfo test) => Task.CompletedTask;
-        public Task OnTestEndAsync(TestInfo test, Motus.Abstractions.TestResult result) => Task.CompletedTask;
+
+        public Task OnTestEndAsync(TestInfo test, Motus.Abstractions.TestResult result)
+        {
+            Results.Add(result);
+            return Task.CompletedTask;
+        }
+
         public Task OnTestRunEndAsync(TestRunSummary summary) => Task.CompletedTask;
 
         public Task OnAccessibilityViolationAsync(AccessibilityViolation violation, TestInfo test)

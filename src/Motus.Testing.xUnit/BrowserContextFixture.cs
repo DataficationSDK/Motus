@@ -112,10 +112,18 @@ public class BrowserContextFixture : IAsyncLifetime
         _context = null;
         _page = null;
 
+        // Read while the context is still open, and thrown only once it has been given back. A
+        // class fixture is disposed after the last test of its class, so this fails the class's
+        // cleanup rather than the test that met the violation.
+        var accessibilityFailure = AccessibilityEnforcementCheck.Evaluate(context);
+
         // Closed through the fixture that created it rather than on its own: that is what returns
         // its slot, and once four slots are lost the next context waits forever.
         if (context is not null)
             await CloseContextAsync(context).ConfigureAwait(false);
+
+        if (accessibilityFailure is not null)
+            throw accessibilityFailure;
     }
 
     private Task CloseContextAsync(IBrowserContext context)

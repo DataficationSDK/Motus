@@ -144,6 +144,10 @@ public abstract class MotusTestBase
         PerformanceBudgetContext.ClearBudget(test.Page);
         PerformanceBudgetContext.Clear();
 
+        // Read from this test's own context while it is still open, and thrown only once the
+        // context has been closed and the test unregistered.
+        var accessibilityFailure = AccessibilityEnforcementCheck.Evaluate(test.Context);
+
         try
         {
             var testFailed = TestContext.CurrentContext.Result.Outcome.Status == global::NUnit.Framework.Interfaces.TestStatus.Failed;
@@ -153,7 +157,12 @@ public abstract class MotusTestBase
                 ReportFailureArtifacts(test.FailureTracing);
             }
 
-            await TestReporting.TestEndedAsync(test.Context, !testFailed, TestContext.CurrentContext.Result.Message, TestContext.CurrentContext.Result.StackTrace);
+            // A test that failed only on its accessibility audit is reported as failed, for that cause.
+            await TestReporting.TestEndedAsync(
+                test.Context,
+                !testFailed && accessibilityFailure is null,
+                testFailed ? TestContext.CurrentContext.Result.Message : accessibilityFailure?.Message,
+                testFailed ? TestContext.CurrentContext.Result.StackTrace : null);
         }
         catch (Exception)
         {
@@ -168,6 +177,9 @@ public abstract class MotusTestBase
             await CloseContextQuietlyAsync(test.Context);
             _tests.TryRemove(new KeyValuePair<string, TestState>(testId, test));
         }
+
+        if (accessibilityFailure is not null)
+            throw accessibilityFailure;
     }
 
     /// <summary>

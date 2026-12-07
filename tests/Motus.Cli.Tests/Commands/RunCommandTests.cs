@@ -82,4 +82,34 @@ public class RunCommandTests
         CollectionAssert.AreEqual(new[] { "console", "html:./out", "cobertura:./c.xml" }, result.GetValue(coverageOpt));
         CollectionAssert.AreEqual(new[] { "tests.dll" }, result.GetValue(assembliesArg));
     }
+
+    /// <summary>
+    /// A value that names no mode stops the run with one line on standard error, before it can
+    /// turn the audits on with a mode nothing understands.
+    /// </summary>
+    [TestMethod]
+    public async Task Invoke_UnknownA11yMode_FailsWithOneLine()
+    {
+        var enableBefore = Environment.GetEnvironmentVariable("MOTUS_ACCESSIBILITY_ENABLE");
+        var modeBefore = Environment.GetEnvironmentVariable("MOTUS_ACCESSIBILITY_MODE");
+        var captured = new StringWriter();
+        var original = Console.Error;
+        int exit;
+        try
+        {
+            Console.SetError(captured);
+            exit = await Cmd.Parse("tests.dll --a11y strict").InvokeAsync();
+        }
+        finally
+        {
+            Console.SetError(original);
+        }
+
+        Assert.AreEqual(1, exit);
+        Assert.AreEqual(
+            "Error: Unknown --a11y 'strict'. Use 'off', 'warn' or 'enforce'.",
+            captured.ToString().TrimEnd());
+        Assert.AreEqual(enableBefore, Environment.GetEnvironmentVariable("MOTUS_ACCESSIBILITY_ENABLE"));
+        Assert.AreEqual(modeBefore, Environment.GetEnvironmentVariable("MOTUS_ACCESSIBILITY_MODE"));
+    }
 }
