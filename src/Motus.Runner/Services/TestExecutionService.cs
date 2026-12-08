@@ -170,7 +170,10 @@ public sealed class TestExecutionService(
                     await reporters.FireOnTestStartAsync(new TestInfo(test.FullName, suiteName));
 
                 var report = await hosts[AssemblyKeyOf(test)].RunAsync(test.TestId ?? test.FullName, test.FullName, ct);
-                var result = report.Passed
+                // A skipped test's reason is shown where an ignored test's is.
+                var result = report.Skipped
+                    ? new TestNodeState(test.FullName, TestStatus.Skipped, report.Duration, report.ErrorMessage, null)
+                    : report.Passed
                     ? new TestNodeState(test.FullName, TestStatus.Passed, report.Duration, null, null)
                     : new TestNodeState(test.FullName, TestStatus.Failed, report.Duration, report.ErrorMessage, report.StackTrace);
                 onStateChanged(result);
@@ -186,9 +189,9 @@ public sealed class TestExecutionService(
                     var passed = result.Status == TestStatus.Passed;
                     var durationMs = result.Duration?.TotalMilliseconds ?? 0;
                     var testInfo = new TestInfo(test.FullName, suiteName);
-                    var testResult = new Abstractions.TestResult(
-                        test.FullName, passed, durationMs,
-                        result.ErrorMessage, result.StackTrace);
+                    var testResult = result.Status == TestStatus.Skipped
+                        ? new Abstractions.TestResult(test.FullName, false, durationMs) { Skipped = true, SkipReason = result.ErrorMessage }
+                        : new Abstractions.TestResult(test.FullName, passed, durationMs, result.ErrorMessage, result.StackTrace);
                     await reporters.FireOnTestEndAsync(testInfo, testResult);
 
                     if (result.Status == TestStatus.Passed) Interlocked.Increment(ref passedCount);

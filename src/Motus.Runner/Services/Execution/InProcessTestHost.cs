@@ -13,13 +13,14 @@ internal sealed class InProcessTestHost : ITestAssemblyHost
 {
     private readonly Assembly _assembly;
     private readonly ConcurrentDictionary<string, DiscoveredTestCase> _cases = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<Type, bool> _initializedClasses = new();
+    private readonly ConcurrentDictionary<Type, Lazy<Task<TestClassSetupException?>>> _classSetups = new();
     private readonly ConcurrentDictionary<Type, bool> _nunitClasses = new();
     private readonly SharedTestClasses _sharedClasses;
     private readonly Action<string> _log;
-    private int _initialized;
+    private Task<TestHostFailure?>? _initialization;
 
-    /// <param name="log">Told about cleanup methods that throw, which do not fail a test.</param>
+    /// <param name="log">Told about class, fixture and assembly cleanup that throws, which no test's
+    /// outcome carries.</param>
     public InProcessTestHost(Assembly assembly, IEnumerable<DiscoveredTestCase>? cases = null, Action<string>? log = null)
     {
         _assembly = assembly;
@@ -34,9 +35,26 @@ internal sealed class InProcessTestHost : ITestAssemblyHost
 
     public async Task<TestHostFailure?> InitializeAsync(IReadOnlyCollection<string>? plannedTestIds = null, CancellationToken cancellationToken = default)
     {
-        if (Interlocked.Exchange(ref _initialized, 1) != 0)
-            return null;
+        // Runs once. A later call, or one made while it runs, gets the same result, so that an
+        // [AssemblyInitialize] that threw is never taken for one that succeeded.
+        var initialization = new TaskCompletionSource<TestHostFailure?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (Interlocked.CompareExchange(ref _initialization, initialization.Task, null) is { } existing)
+            return await existing;
 
+        try
+        {
+            initialization.SetResult(await InitializeOnceAsync(plannedTestIds));
+        }
+        catch (Exception ex)
+        {
+            initialization.SetException(ex);
+        }
+
+        return await initialization.Task;
+    }
+
+    private async Task<TestHostFailure?> InitializeOnceAsync(IReadOnlyCollection<string>? plannedTestIds)
+    {
         if (plannedTestIds is not null)
             _sharedClasses.Plan(plannedTestIds.Select(id => _cases.GetValueOrDefault(id)).OfType<DiscoveredTestCase>());
 
@@ -123,16 +141,7 @@ internal sealed class InProcessTestHost : ITestAssemblyHost
                 testCase.TestMethod,
                 testCase.Arguments,
                 DisplayNameOf(testCase),
-                beforeInstance: shared is not null ? null : async () =>
-                {
-                    // Run [ClassInitialize] / [OneTimeSetUp] once per class, before its first test
-                    if (_initializedClasses.TryAdd(testCase.TestClass, true))
-                    {
-                        await RunStaticLifecycleMethodsAsync(testCase.TestClass, "ClassInitializeAttribute");
-                        await RunStaticLifecycleMethodsAsync(testCase.TestClass, "OneTimeSetUpAttribute");
-                    }
-                },
-                onCleanupFailure: ex => _log($"TestCleanup failed for {testCase.FullName}: {ex.Message}"),
+                beforeInstance: shared is not null ? null : () => SetUpClassAsync(testCase.TestClass),
                 cancellationToken: cancellationToken,
                 createInstance: shared is null ? null : shared.CreateInstanceAsync,
                 disposeInstance: shared?.DisposesInstance ?? true,
@@ -154,9 +163,9 @@ internal sealed class InProcessTestHost : ITestAssemblyHost
 
         return new TestCaseReport(
             testCase.FullName,
-            run.Failure is null,
+            run.Failure is null && !run.Skipped,
             run.Duration.TotalMilliseconds,
-            run.Failure?.Message,
+            run.Skipped ? run.SkipReason : run.Failure?.Message,
             run.Failure?.StackTrace,
             MotusInterop.IsBrowserLost(run.Failure),
             violations,
@@ -164,7 +173,52 @@ internal sealed class InProcessTestHost : ITestAssemblyHost
             coverage)
         {
             AccessibilityEnforcement = accessibilityEnforcement,
+            Skipped = run.Skipped,
         };
+    }
+
+    /// <summary>
+    /// Runs the class's <c>[ClassInitialize]</c> and static <c>[OneTimeSetUp]</c> methods before its
+    /// first test, and throws for this test and every later one of the class when they failed, as
+    /// MSTest and NUnit fail each test of the class. Tests that reach it while it runs wait for it.
+    /// </summary>
+    private async Task SetUpClassAsync(Type testClass)
+    {
+        var setup = _classSetups.GetOrAdd(testClass, type => new Lazy<Task<TestClassSetupException?>>(() => RunClassSetupAsync(type)));
+        if (await setup.Value is { } failure)
+            throw failure;
+    }
+
+    private static async Task<TestClassSetupException?> RunClassSetupAsync(Type type)
+    {
+        foreach (var method in StaticMethodsWith(type, "ClassInitializeAttribute", LifecycleFlags))
+        {
+            try
+            {
+                await TestCaseInvoker.InvokeStaticAsync(method, type);
+            }
+            catch (Exception ex)
+            {
+                var inner = TestCaseInvoker.Unwrap(ex);
+                return new TestClassSetupException(
+                    $"Class Initialization method {method.DeclaringType?.FullName}.{method.Name} threw exception. {inner.GetType().FullName}: {inner.Message}.",
+                    inner);
+            }
+        }
+
+        foreach (var method in StaticMethodsWith(type, "OneTimeSetUpAttribute", LifecycleFlags))
+        {
+            try
+            {
+                await TestCaseInvoker.InvokeStaticAsync(method, type);
+            }
+            catch (Exception ex)
+            {
+                return TestClassSetupException.ForOneTimeSetUp(TestCaseInvoker.Unwrap(ex));
+            }
+        }
+
+        return null;
     }
 
     public async Task CleanupAsync(CancellationToken cancellationToken = default)
@@ -174,9 +228,9 @@ internal sealed class InProcessTestHost : ITestAssemblyHost
         await _sharedClasses.CleanupAsync();
 
         // Run [ClassCleanup] / [OneTimeTearDown] for each class that ran a test
-        foreach (var type in _initializedClasses.Keys.ToList())
+        foreach (var type in _classSetups.Keys.ToList())
         {
-            if (!_initializedClasses.TryRemove(type, out _))
+            if (!_classSetups.TryRemove(type, out _))
                 continue;
 
             try
@@ -214,9 +268,11 @@ internal sealed class InProcessTestHost : ITestAssemblyHost
         return testCase.FullName.StartsWith(prefix, StringComparison.Ordinal) ? testCase.FullName[prefix.Length..] : testCase.TestMethod.Name;
     }
 
+    private const BindingFlags LifecycleFlags = BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy;
+
     private static async Task RunStaticLifecycleMethodsAsync(Type type, string attributeName)
     {
-        foreach (var method in StaticMethodsWith(type, attributeName, BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy))
+        foreach (var method in StaticMethodsWith(type, attributeName, LifecycleFlags))
             await TestCaseInvoker.InvokeStaticAsync(method, type);
     }
 

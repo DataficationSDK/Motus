@@ -172,6 +172,83 @@ public class RunnerSuitesTests
         CollectionAssert.AreEqual(new[] { "FailingOneTimeSetUpFixture one-time teardown" }, ReadLog(), "no test runs, and the teardown runs once");
     }
 
+    /// <summary>
+    /// A test that skips itself while it runs is skipped, as under NUnit, and Assert.Pass passes. Both
+    /// failed before. [TearDown] reads each one's own outcome from NUnit's TestContext.
+    /// </summary>
+    [TestMethod]
+    public async Task NUnitRunTimeSkips_AreSkippedWithTheirReason_AndAssertPassPasses()
+    {
+        var (tests, result, reporter) = await RunAsync(NUnitSuitePath, "RunnerSuites.NUnit.RunTimeOutcomes.", workers: 1);
+
+        Assert.AreEqual(4, tests.Count);
+        Assert.AreEqual(3, result.Skipped, reporter.Failures);
+        Assert.AreEqual(1, result.Passed, reporter.Failures);
+        Assert.AreEqual(0, result.Failed, reporter.Failures);
+        Assert.AreEqual("not on this platform", reporter.SkipReasonOf("RunTimeOutcomesFixture.Ignored"));
+        Assert.AreEqual("could not tell", reporter.SkipReasonOf("RunTimeOutcomesFixture.Inconclusive"));
+        StringAssert.StartsWith(reporter.SkipReasonOf("RunTimeOutcomesFixture.Assumed"), "precondition not met");
+        CollectionAssert.AreEquivalent(
+            new[]
+            {
+                "RunTimeOutcomesFixture Ignored Skipped:Ignored",
+                "RunTimeOutcomesFixture Inconclusive Inconclusive",
+                "RunTimeOutcomesFixture Assumed Inconclusive",
+                "RunTimeOutcomesFixture PassesEarly Passed",
+            },
+            ReadLog());
+    }
+
+    [TestMethod]
+    public async Task NUnitRunTimeSkips_DoNotFailTheRun()
+    {
+        var exitCode = await RunCommand.Build().Parse([NUnitSuitePath, "--filter", "RunnerSuites.NUnit.RunTimeOutcomes.", "--reporter", "console"]).InvokeAsync();
+
+        Assert.AreEqual(0, exitCode);
+    }
+
+    /// <summary>
+    /// A [TearDown], or a Dispose of an instance per test, that throws fails the test as NUnit does,
+    /// keeping the test's own failure or skip reason before it. It used to be logged and the test
+    /// passed. The base class's teardown still runs.
+    /// </summary>
+    [TestMethod]
+    public async Task NUnitTearDownThatThrows_FailsTheTest_AndTheBaseTearDownStillRuns()
+    {
+        var (tests, result, reporter) = await RunAsync(NUnitSuitePath, "RunnerSuites.NUnit.TearDownFailures.", workers: 1);
+
+        Assert.AreEqual(4, tests.Count);
+        Assert.AreEqual(4, result.Failed, reporter.Failures);
+        const string TearDown = "TearDown : System.InvalidOperationException : teardown failed on purpose";
+        Assert.AreEqual(TearDown, reporter.ErrorOf("ThrowingTearDownFixture.Passes"));
+        Assert.AreEqual($"body failed on purpose{Environment.NewLine}{TearDown}", reporter.ErrorOf("ThrowingTearDownFixture.Fails"));
+        Assert.AreEqual($"not on this platform{Environment.NewLine}{TearDown}", reporter.ErrorOf("ThrowingTearDownFixture.Ignored"));
+        Assert.AreEqual("TearDown : System.InvalidOperationException : dispose failed on purpose", reporter.ErrorOf("ThrowingDisposeFixture.Passes"));
+        CollectionAssert.AreEquivalent(
+            new[] { "ThrowingTearDownFixture Passes released", "ThrowingTearDownFixture Fails released", "ThrowingTearDownFixture Ignored released" },
+            ReadLog());
+    }
+
+    /// <summary>
+    /// A one-time setup that ignores its fixture skips each test, and a static one, of a fixture with
+    /// an instance per test, that throws runs once and fails each test without running it. Only the
+    /// first test of that fixture used to fail; the rest ran without the setup.
+    /// </summary>
+    [TestMethod]
+    public async Task NUnitOneTimeSetUpOutcome_IsKeptForEachTestOfTheFixture()
+    {
+        var (tests, result, reporter) = await RunAsync(NUnitSuitePath, "RunnerSuites.NUnit.SetupOutcomes.", workers: 4);
+
+        Assert.AreEqual(4, tests.Count);
+        Assert.AreEqual(2, result.Skipped, reporter.Failures);
+        Assert.AreEqual(2, result.Failed, reporter.Failures);
+        Assert.AreEqual("OneTimeSetUp: fixture does not apply", reporter.SkipReasonOf("IgnoringOneTimeSetUpFixture.First"));
+        Assert.AreEqual("OneTimeSetUp: fixture does not apply", reporter.SkipReasonOf("IgnoringOneTimeSetUpFixture.Second"));
+        Assert.AreEqual("OneTimeSetUp failed: one-time setup failed as intended", reporter.ErrorOf("FailingStaticOneTimeSetUpFixture.First"));
+        Assert.AreEqual("OneTimeSetUp failed: one-time setup failed as intended", reporter.ErrorOf("FailingStaticOneTimeSetUpFixture.Second"));
+        CollectionAssert.AreEqual(new[] { "FailingStaticOneTimeSetUpFixture one-time setup" }, ReadLog(), "the setup runs once and no test runs");
+    }
+
     /// <summary>The tests of a fixture share its instance, so they never run at once, whatever [Parallelizable] says.</summary>
     [TestMethod]
     public async Task NUnitTestsOfOneFixture_NeverOverlap()
@@ -367,7 +444,14 @@ public class RunnerSuitesTests
     private sealed class RecordingReporter : IReporter, IAccessibilityReporter
     {
         private readonly Dictionary<string, string?> _errors = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, string?> _skipReasons = new(StringComparer.Ordinal);
         private readonly List<(string Test, string RuleId)> _violations = [];
+
+        public string SkipReasonOf(string classAndMethod)
+        {
+            lock (_errors)
+                return _skipReasons.Single(e => e.Key.EndsWith("." + classAndMethod, StringComparison.Ordinal)).Value ?? "";
+        }
 
         public List<string> ViolationsOf(string classAndMethod)
         {
@@ -404,7 +488,12 @@ public class RunnerSuitesTests
         public Task OnTestEndAsync(TestInfo test, Motus.Abstractions.TestResult result)
         {
             lock (_errors)
+            {
                 _errors[test.TestName] = result.Passed ? null : result.ErrorMessage;
+                if (result.Skipped)
+                    _skipReasons[test.TestName] = result.SkipReason;
+            }
+
             return Task.CompletedTask;
         }
 

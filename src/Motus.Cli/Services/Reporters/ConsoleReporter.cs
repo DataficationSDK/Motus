@@ -23,10 +23,12 @@ public sealed class ConsoleReporter(TextWriter writer, bool useColor) : IReporte
 
     public Task OnTestEndAsync(TestInfo test, Abstractions.TestResult result)
     {
-        // Quarantine takes precedence on the label (its outcome does not gate the run);
-        // flaky is the next-most-notable state; otherwise plain pass/fail.
+        // A skip has no outcome, so it is labeled as one whatever else is true of the test.
+        // Quarantine takes precedence next (its outcome does not gate the run); flaky is the
+        // next-most-notable state; otherwise plain pass/fail.
         var (color, status) =
-            result.Quarantined ? (Gray, "QUARANTINE")
+            result.Skipped ? (Yellow, "SKIP")
+            : result.Quarantined ? (Gray, "QUARANTINE")
             : result.Flaky ? (Yellow, "FLAKY")
             : result.Passed ? (Green, "PASS")
             : (Red, "FAIL");
@@ -37,14 +39,18 @@ public sealed class ConsoleReporter(TextWriter writer, bool useColor) : IReporte
             var duration = $"{Gray}({result.DurationMs:F0}ms){attemptsNote}{Reset}";
             writer.WriteLine($"  {color}[{status}]{Reset} {result.TestName} {duration}");
 
-            if (!result.Passed && result.ErrorMessage is not null)
+            if (result.Skipped && !string.IsNullOrEmpty(result.SkipReason))
+                writer.WriteLine($"         {Gray}{result.SkipReason}{Reset}");
+            else if (!result.Passed && result.ErrorMessage is not null)
                 writer.WriteLine($"         {Red}{result.ErrorMessage}{Reset}");
         }
         else
         {
             writer.WriteLine($"  [{status}] {result.TestName} ({result.DurationMs:F0}ms){attemptsNote}");
 
-            if (!result.Passed && result.ErrorMessage is not null)
+            if (result.Skipped && !string.IsNullOrEmpty(result.SkipReason))
+                writer.WriteLine($"         {result.SkipReason}");
+            else if (!result.Passed && result.ErrorMessage is not null)
                 writer.WriteLine($"         {result.ErrorMessage}");
         }
 
@@ -132,6 +138,8 @@ public sealed class ConsoleReporter(TextWriter writer, bool useColor) : IReporte
                 ? $"{Red}{summary.Failed} failed{Reset}"
                 : $"{summary.Failed} failed";
             var extra = "";
+            if (summary.Skipped > 0)
+                extra += $", {Yellow}{summary.Skipped} skipped{Reset}";
             if (summary.Flaky > 0)
                 extra += $", {Yellow}{summary.Flaky} flaky{Reset}";
             if (summary.Quarantined > 0)
@@ -141,6 +149,8 @@ public sealed class ConsoleReporter(TextWriter writer, bool useColor) : IReporte
         else
         {
             var extra = "";
+            if (summary.Skipped > 0)
+                extra += $", {summary.Skipped} skipped";
             if (summary.Flaky > 0)
                 extra += $", {summary.Flaky} flaky";
             if (summary.Quarantined > 0)

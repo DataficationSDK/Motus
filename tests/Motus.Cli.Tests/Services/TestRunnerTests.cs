@@ -165,6 +165,25 @@ public class TestRunnerTests
         public void Passes() { }
     }
 
+    public class RunTimeSkipFixture
+    {
+        public static int AttemptCount { get; set; }
+
+        public void Skips()
+        {
+            AttemptCount++;
+            Assert.Inconclusive("not on this platform");
+        }
+
+        public void SkipsAfterCountedViolations()
+        {
+            AccessibilityViolationSink.Add(new AccessibilityViolation(
+                "a11y-alt-text", AccessibilityViolationSeverity.Error,
+                "Image missing alt text", null, null, null, "img.hero"), counts: true);
+            Assert.Inconclusive("not on this platform");
+        }
+    }
+
     #endregion
 
     private static NullReporter CreateReporter() => new();
@@ -656,6 +675,70 @@ public class TestRunnerTests
         Assert.AreEqual(1, result.Quarantined);
         Assert.AreEqual(0, result.Passed, "A quarantined test occupies only the quarantined bucket.");
         Assert.AreEqual(0, result.Failed);
+    }
+
+    /// <summary>
+    /// A test that skips itself while it runs, here through Assert.Inconclusive, neither passes nor
+    /// fails: it is counted as skipped and reported with its reason. It used to fail the run.
+    /// </summary>
+    [TestMethod]
+    public async Task RunTimeSkip_IsCountedSkipped_AndReportedWithItsReason()
+    {
+        var reporter = new A11yRecordingReporter();
+
+        var result = await new TestRunner(1).RunAsync([MakeTest(typeof(RunTimeSkipFixture), nameof(RunTimeSkipFixture.Skips))], reporter);
+
+        Assert.AreEqual(1, result.Skipped);
+        Assert.AreEqual(0, result.Passed);
+        Assert.AreEqual(0, result.Failed);
+        Assert.AreEqual(1, result.Total);
+        var reported = reporter.Results.Single();
+        Assert.IsTrue(reported.Skipped);
+        Assert.IsFalse(reported.Passed);
+        Assert.AreEqual("Assert.Inconclusive failed. not on this platform", reported.SkipReason);
+        Assert.IsNull(reported.ErrorMessage);
+        Assert.IsNull(reported.StackTrace);
+    }
+
+    [TestMethod]
+    public async Task RunTimeSkip_IsNotRetried_OrFlaky()
+    {
+        RunTimeSkipFixture.AttemptCount = 0;
+
+        var result = await new TestRunner(1).RunAsync(
+            [MakeTest(typeof(RunTimeSkipFixture), nameof(RunTimeSkipFixture.Skips))], CreateReporter(),
+            a11yMode: null, enforcePerfBudget: false, coverageReporters: null,
+            maxRetries: 2, retryPolicy: RetryPolicy.Flake);
+
+        Assert.AreEqual(1, RunTimeSkipFixture.AttemptCount, "a skip would skip again, so it is not retried");
+        Assert.AreEqual(1, result.Skipped);
+        Assert.AreEqual(0, result.Flaky);
+        Assert.AreEqual(0, result.Failed);
+    }
+
+    [TestMethod]
+    public async Task RunTimeSkip_IsNotFailedByCountedViolations()
+    {
+        var reporter = new A11yRecordingReporter();
+
+        var result = await new TestRunner(1).RunAsync(
+            [MakeTest(typeof(RunTimeSkipFixture), nameof(RunTimeSkipFixture.SkipsAfterCountedViolations))], reporter, a11yMode: "enforce");
+
+        Assert.AreEqual(1, result.Skipped);
+        Assert.AreEqual(0, result.Failed);
+        Assert.AreEqual(1, reporter.ViolationCalls.Count, "the violations are still reported");
+    }
+
+    [TestMethod]
+    public async Task QuarantinedRunTimeSkip_IsCountedSkipped()
+    {
+        var reporter = new A11yRecordingReporter();
+
+        var result = await new TestRunner(1).RunAsync([MakeQuarantinedTest(typeof(RunTimeSkipFixture), nameof(RunTimeSkipFixture.Skips))], reporter);
+
+        Assert.AreEqual(1, result.Skipped);
+        Assert.AreEqual(0, result.Quarantined, "quarantine keeps an outcome from gating the run, and a skip has none");
+        Assert.IsFalse(reporter.Results.Single().Quarantined);
     }
 
     private sealed class NullReporter : IReporter

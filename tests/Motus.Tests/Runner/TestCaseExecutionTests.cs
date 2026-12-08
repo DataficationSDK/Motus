@@ -189,4 +189,58 @@ public class TestCaseExecutionTests
 
         Assert.IsNull(MSTestContextFactory.TryCreate(typeof(Stream), testCase));
     }
+
+    /// <summary>
+    /// Stands in for MSTest's attribute, which the runners find by name, so that MSTest itself does
+    /// not run the initializer below for this assembly.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method)]
+    public sealed class AssemblyInitializeAttribute : Attribute;
+
+    /// <summary>Found by every host of this assembly; throws only while a test asks it to.</summary>
+    public static class ThrowingAssemblyInitializer
+    {
+        public static bool Throws { get; set; }
+
+        public static int Runs { get; set; }
+
+        [AssemblyInitialize]
+        public static async Task InitializeAsync()
+        {
+            if (!Throws)
+                return;
+
+            Runs++;
+            await Task.Delay(100);
+            throw new InvalidOperationException("assembly setup failed");
+        }
+    }
+
+    /// <summary>
+    /// An [AssemblyInitialize] that threw is never taken for one that succeeded: every call to the
+    /// host's initialization, including one made while it runs, gets its failure. A later call used
+    /// to report success.
+    /// </summary>
+    [TestMethod]
+    public async Task AssemblyInitializeThatThrows_RunsOnce_AndEveryCallSeesItsFailure()
+    {
+        ThrowingAssemblyInitializer.Runs = 0;
+        ThrowingAssemblyInitializer.Throws = true;
+        try
+        {
+            var host = new InProcessTestHost(typeof(TestCaseExecutionTests).Assembly);
+
+            var first = host.InitializeAsync();
+            var whileRunning = host.InitializeAsync();
+            var results = new[] { await first, await whileRunning, await host.InitializeAsync() };
+
+            Assert.AreEqual(1, ThrowingAssemblyInitializer.Runs);
+            foreach (var failure in results)
+                Assert.AreEqual("assembly setup failed", failure?.Message);
+        }
+        finally
+        {
+            ThrowingAssemblyInitializer.Throws = false;
+        }
+    }
 }

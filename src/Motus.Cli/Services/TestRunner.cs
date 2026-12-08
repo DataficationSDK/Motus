@@ -9,7 +9,17 @@ using CliTestResult = Motus.Cli.Services.TestResult;
 
 namespace Motus.Cli.Services;
 
-public sealed record TestResult(string FullName, bool Passed, TimeSpan Duration, string? ErrorMessage, string? StackTrace, bool Flaky = false, bool Quarantined = false, int Attempts = 1);
+public sealed record TestResult(string FullName, bool Passed, TimeSpan Duration, string? ErrorMessage, string? StackTrace, bool Flaky = false, bool Quarantined = false, int Attempts = 1)
+{
+    /// <summary>
+    /// Whether the test skipped itself while it ran. A skipped test neither passed nor failed:
+    /// <see cref="Passed"/> is false and <see cref="ErrorMessage"/> is null.
+    /// </summary>
+    public bool Skipped { get; init; }
+
+    /// <summary>The reason a skipped test gave.</summary>
+    public string? SkipReason { get; init; }
+}
 
 public sealed record TestRunResult(int Total, int Passed, int Failed, int Skipped, TimeSpan Duration, bool CoverageThresholdsFailed = false, int Flaky = 0, int Quarantined = 0);
 
@@ -130,7 +140,9 @@ public sealed class TestRunner(int maxWorkers)
                         // so every retry runs against clean state. What the failed attempts
                         // collected is discarded: only the last attempt's report is kept.
                         report = await ExecuteTestAsync(test);
-                        result = new CliTestResult(test.FullName, report.Passed, report.Duration, report.ErrorMessage, report.StackTrace);
+                        result = report.Skipped
+                            ? new CliTestResult(test.FullName, false, report.Duration, null, null) { Skipped = true, SkipReason = report.ErrorMessage }
+                            : new CliTestResult(test.FullName, report.Passed, report.Duration, report.ErrorMessage, report.StackTrace);
 
                         if (result.Passed || attempt >= totalAttempts || !ShouldRetry(report, retryPolicy))
                             break;
@@ -223,12 +235,14 @@ public sealed class TestRunner(int maxWorkers)
                 }
 
                 // Classify after any enforce override above: a test the body passed on a
-                // later attempt but enforce then failed is a hard failure, not flaky.
+                // later attempt but enforce then failed is a hard failure, not flaky. A skipped
+                // test is counted as skipped even when quarantined: quarantine keeps an outcome
+                // from gating the run, and a skip has none to keep.
                 var flaky = result.Passed && attempts > 1;
                 result = result with
                 {
                     Flaky = flaky,
-                    Quarantined = test.Quarantined,
+                    Quarantined = test.Quarantined && !result.Skipped,
                     Attempts = attempts,
                 };
 
@@ -240,7 +254,11 @@ public sealed class TestRunner(int maxWorkers)
                 var absResult = new Abstractions.TestResult(
                     result.FullName, result.Passed, result.Duration.TotalMilliseconds,
                     result.ErrorMessage, result.StackTrace,
-                    Flaky: result.Flaky, Quarantined: result.Quarantined, Attempts: result.Attempts);
+                    Flaky: result.Flaky, Quarantined: result.Quarantined, Attempts: result.Attempts)
+                {
+                    Skipped = result.Skipped,
+                    SkipReason = result.SkipReason,
+                };
                 await ReportAsync(() => reporter.OnTestEndAsync(testInfo, absResult));
             }
             finally
@@ -307,12 +325,13 @@ public sealed class TestRunner(int maxWorkers)
         foreach (var host in hosts)
             await host.CleanupAsync();
 
-        var skipped = tests.Count(t => t.IsIgnored);
+        // Skipped counts the tests ignored before the run and those that skipped themselves in it.
+        var skipped = tests.Count(t => t.IsIgnored) + results.Count(r => r.Skipped);
         // Quarantined results occupy their own bucket and are excluded from passed/failed
         // so a quarantined failure never gates the run.
         var quarantined = results.Count(r => r.Quarantined);
         var passed = results.Count(r => r.Passed && !r.Quarantined);
-        var failed = results.Count(r => !r.Passed && !r.Quarantined);
+        var failed = results.Count(r => !r.Passed && !r.Skipped && !r.Quarantined);
         var flaky = results.Count(r => r.Flaky && !r.Quarantined);
         var runResult = new TestRunResult(
             passed + failed + skipped + quarantined, passed, failed, skipped, sw.Elapsed,
@@ -352,11 +371,12 @@ public sealed class TestRunner(int maxWorkers)
     /// <summary>
     /// Decides whether a failed attempt should be retried under the active policy.
     /// <see cref="RetryPolicy.Flake"/> retries any failure; <see cref="RetryPolicy.Transient"/>
-    /// retries only transient CDP disconnects.
+    /// retries only transient CDP disconnects. A test that skipped itself did not fail, and would
+    /// skip again.
     /// </summary>
     private static bool ShouldRetry(TestCaseReport report, RetryPolicy policy)
     {
-        if (report.Passed)
+        if (report.Passed || report.Skipped)
             return false;
         return policy == RetryPolicy.Flake || report.TransientFailure;
     }

@@ -114,6 +114,55 @@ public class TestRunnerMSTestTests
         public void Throws() => throw new InvalidOperationException("derived cleanup failed");
 
         public void Test() { }
+
+        public void Fails() => Assert.Fail("body failed");
+
+        public void IsInconclusive() => Assert.Inconclusive("not decided");
+    }
+
+    public class ThrowingDisposeFixture : IDisposable
+    {
+        public void Test() { }
+
+        public void Dispose() => throw new InvalidOperationException("dispose failed");
+    }
+
+    public class ThrowingClassInitializeFixture
+    {
+        public static int Runs;
+        public static List<string> Log { get; } = [];
+
+        // Slow enough that the tests running beside the first reach it while it still runs.
+        [ClassInitialize]
+        public static async Task Setup(TestContext context)
+        {
+            Interlocked.Increment(ref Runs);
+            await Task.Delay(200);
+            throw new InvalidOperationException("class setup failed");
+        }
+
+        [TestInitialize]
+        public void Init()
+        {
+            lock (Log)
+                Log.Add("test initialize");
+        }
+
+        public void First() => Log.Add("First");
+
+        public void Second() => Log.Add("Second");
+
+        public void Third() => Log.Add("Third");
+    }
+
+    public class InconclusiveClassInitializeFixture
+    {
+        [ClassInitialize]
+        public static void Setup(TestContext context) => Assert.Inconclusive("class does not apply");
+
+        public void First() { }
+
+        public void Second() { }
     }
 
     // The runners find NUnit's lifecycle methods by attribute name, so these stand in for NUnit's own.
@@ -236,15 +285,112 @@ public class TestRunnerMSTestTests
             NUnitOrderBase.Log);
     }
 
+    private const string DerivedCleanupFailure =
+        "TestCleanup method Motus.Cli.Tests.Services.TestRunnerMSTestTests+ThrowingCleanupFixture.Throws threw exception. "
+        + "System.InvalidOperationException: derived cleanup failed.";
+
+    /// <summary>
+    /// A cleanup method that throws fails a test that passed, with MSTest's message for it. It used
+    /// to be written to standard error while the test passed.
+    /// </summary>
     [TestMethod]
-    public async Task ThrowingDerivedCleanup_StillRunsTheBaseCleanup()
+    public async Task ThrowingDerivedCleanup_FailsThePassingTest_AndStillRunsTheBaseCleanup()
     {
         ReleasingBase.Released = false;
+        var reporter = new RecordingReporter();
 
-        var result = await RunAsync(MakeTest(typeof(ThrowingCleanupFixture), nameof(ThrowingCleanupFixture.Test)));
+        var result = await new TestRunner(1).RunAsync([MakeTest(typeof(ThrowingCleanupFixture), nameof(ThrowingCleanupFixture.Test))], reporter);
 
         Assert.IsTrue(ReleasingBase.Released, "the base class's cleanup should run after a derived cleanup throws");
-        Assert.AreEqual(1, result.Passed, "a cleanup failure is reported but does not fail the test");
+        Assert.AreEqual(1, result.Failed);
+        Assert.AreEqual(DerivedCleanupFailure, reporter.Results.Single().ErrorMessage);
+    }
+
+    [TestMethod]
+    public async Task ThrowingCleanup_AfterAFailingTest_KeepsBothMessages()
+    {
+        var reporter = new RecordingReporter();
+
+        var result = await new TestRunner(1).RunAsync([MakeTest(typeof(ThrowingCleanupFixture), nameof(ThrowingCleanupFixture.Fails))], reporter);
+
+        Assert.AreEqual(1, result.Failed);
+        Assert.AreEqual($"Assert.Fail failed. body failed{Environment.NewLine}{DerivedCleanupFailure}", reporter.Results.Single().ErrorMessage);
+        var stackTrace = reporter.Results.Single().StackTrace ?? "";
+        var body = stackTrace.IndexOf("ThrowingCleanupFixture.Fails()", StringComparison.Ordinal);
+        var cleanup = stackTrace.IndexOf("ThrowingCleanupFixture.Throws()", StringComparison.Ordinal);
+        Assert.IsTrue(body >= 0 && cleanup > body, "the test's own stack trace comes first, then the cleanup's: " + stackTrace);
+    }
+
+    [TestMethod]
+    public async Task ThrowingCleanup_AfterAnInconclusiveTest_FailsIt()
+    {
+        var reporter = new RecordingReporter();
+
+        var result = await new TestRunner(1).RunAsync([MakeTest(typeof(ThrowingCleanupFixture), nameof(ThrowingCleanupFixture.IsInconclusive))], reporter);
+
+        Assert.AreEqual(1, result.Failed);
+        Assert.AreEqual(0, result.Skipped);
+        Assert.AreEqual($"Assert.Inconclusive failed. not decided{Environment.NewLine}{DerivedCleanupFailure}", reporter.Results.Single().ErrorMessage);
+    }
+
+    [TestMethod]
+    public async Task ThrowingDispose_FailsThePassingTest()
+    {
+        var reporter = new RecordingReporter();
+
+        var result = await new TestRunner(1).RunAsync([MakeTest(typeof(ThrowingDisposeFixture), nameof(ThrowingDisposeFixture.Test))], reporter);
+
+        Assert.AreEqual(1, result.Failed);
+        Assert.AreEqual(
+            $"Error calling Test Cleanup method for test class {typeof(ThrowingDisposeFixture).FullName}: System.InvalidOperationException: dispose failed",
+            reporter.Results.Single().ErrorMessage);
+    }
+
+    /// <summary>
+    /// A [ClassInitialize] that throws runs once and fails every test of its class with MSTest's
+    /// message, without running them or their [TestInitialize]. Tests that reach it while it runs
+    /// wait for it. Only the first test used to fail, and the others ran without the setup.
+    /// </summary>
+    [TestMethod]
+    public async Task ThrowingClassInitialize_FailsEveryTestOfTheClass_WithoutRunningThem()
+    {
+        ThrowingClassInitializeFixture.Runs = 0;
+        ThrowingClassInitializeFixture.Log.Clear();
+        var reporter = new RecordingReporter();
+        var type = typeof(ThrowingClassInitializeFixture);
+
+        var result = await new TestRunner(4).RunAsync(
+            [MakeTest(type, nameof(ThrowingClassInitializeFixture.First)), MakeTest(type, nameof(ThrowingClassInitializeFixture.Second)), MakeTest(type, nameof(ThrowingClassInitializeFixture.Third))],
+            reporter);
+
+        Assert.AreEqual(1, ThrowingClassInitializeFixture.Runs, "class setup runs once");
+        Assert.AreEqual(3, result.Failed);
+        Assert.AreEqual(0, result.Passed);
+        CollectionAssert.AreEqual(Array.Empty<string>(), ThrowingClassInitializeFixture.Log, "no test and no [TestInitialize] runs");
+        Assert.AreEqual(3, reporter.Results.Count);
+        foreach (var testResult in reporter.Results)
+        {
+            Assert.AreEqual(
+                $"Class Initialization method {type.FullName}.{nameof(ThrowingClassInitializeFixture.Setup)} threw exception. System.InvalidOperationException: class setup failed.",
+                testResult.ErrorMessage,
+                testResult.TestName);
+        }
+    }
+
+    [TestMethod]
+    public async Task InconclusiveClassInitialize_SkipsEveryTestOfTheClass()
+    {
+        var reporter = new RecordingReporter();
+        var type = typeof(InconclusiveClassInitializeFixture);
+
+        var result = await new TestRunner(1).RunAsync(
+            [MakeTest(type, nameof(InconclusiveClassInitializeFixture.First)), MakeTest(type, nameof(InconclusiveClassInitializeFixture.Second))],
+            reporter);
+
+        Assert.AreEqual(2, result.Skipped);
+        Assert.AreEqual(0, result.Failed);
+        Assert.IsTrue(reporter.Results.All(r => r.Skipped && r.SkipReason!.EndsWith("Assert.Inconclusive failed. class does not apply.", StringComparison.Ordinal)),
+            string.Join(" | ", reporter.Results.Select(r => r.SkipReason)));
     }
 
     [TestMethod]
@@ -288,6 +434,21 @@ public class TestRunnerMSTestTests
         public Task OnTestRunStartAsync(TestSuiteInfo suite) => Task.CompletedTask;
         public Task OnTestStartAsync(TestInfo test) => Task.CompletedTask;
         public Task OnTestEndAsync(TestInfo test, Motus.Abstractions.TestResult result) => Task.CompletedTask;
+        public Task OnTestRunEndAsync(TestRunSummary summary) => Task.CompletedTask;
+    }
+
+    private sealed class RecordingReporter : IReporter
+    {
+        public List<Motus.Abstractions.TestResult> Results { get; } = [];
+        public Task OnTestRunStartAsync(TestSuiteInfo suite) => Task.CompletedTask;
+        public Task OnTestStartAsync(TestInfo test) => Task.CompletedTask;
+
+        public Task OnTestEndAsync(TestInfo test, Motus.Abstractions.TestResult result)
+        {
+            Results.Add(result);
+            return Task.CompletedTask;
+        }
+
         public Task OnTestRunEndAsync(TestRunSummary summary) => Task.CompletedTask;
     }
 }

@@ -49,8 +49,12 @@ public sealed class TrxReporter(string outputPath) : IReporter, IAccessibilityRe
 
         foreach (var (info, result, executionId, testId) in _results)
         {
-            // Quarantined tests report as Inconclusive so they neither pass nor fail the run.
-            var outcome = result.Quarantined ? "Inconclusive" : result.Passed ? "Passed" : "Failed";
+            // A skipped test reports as NotExecuted, as dotnet test reports one, and is counted under
+            // notExecuted. Quarantined tests report as Inconclusive so they neither pass nor fail the run.
+            var outcome = result.Skipped ? "NotExecuted"
+                : result.Quarantined ? "Inconclusive"
+                : result.Passed ? "Passed"
+                : "Failed";
             var duration = TimeSpan.FromMilliseconds(result.DurationMs);
 
             var unitTestResult = new XElement(TrxNs + "UnitTestResult",
@@ -63,10 +67,11 @@ public sealed class TrxReporter(string outputPath) : IReporter, IAccessibilityRe
             if (!result.Passed)
             {
                 var output = new XElement(TrxNs + "Output");
-                if (result.ErrorMessage is not null)
+                var message = result.Skipped ? result.SkipReason : result.ErrorMessage;
+                if (message is not null)
                 {
                     output.Add(new XElement(TrxNs + "ErrorInfo",
-                        new XElement(TrxNs + "Message", result.ErrorMessage),
+                        new XElement(TrxNs + "Message", message),
                         result.StackTrace is not null
                             ? new XElement(TrxNs + "StackTrace", result.StackTrace)
                             : null));

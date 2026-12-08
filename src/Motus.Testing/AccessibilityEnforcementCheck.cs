@@ -14,7 +14,7 @@ internal static class AccessibilityEnforcementCheck
     /// <remarks>
     /// Call it before the context is closed and throw what it returns once the cleanup is done, so
     /// that the context is always given back. Under <c>motus run</c> it returns null: the runner reads
-    /// the same decision and fails the test itself, and a cleanup failure there would only be logged.
+    /// the same decision and fails the test itself, so the cleanup must not fail it a second way.
     /// </remarks>
     internal static Exception? Evaluate(IBrowserContext? context)
     {

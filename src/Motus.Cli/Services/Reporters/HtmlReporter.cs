@@ -73,6 +73,7 @@ h1 { margin-top: 0; }
 .duration { color: #6a737d; font-size: 0.875rem; }
 .detail-body { padding: 0.75rem 1rem; border-top: 1px solid #e1e4e8; }
 .error-msg { color: #cb2431; margin: 0.5rem 0; }
+.skip-reason { color: #735c0f; margin: 0.5rem 0; }
 pre.stack-trace { background: #f6f8fa; padding: 1rem; border-radius: 4px; overflow-x: auto; font-size: 0.8rem; margin: 0.5rem 0; }
 .attachments { margin-top: 0.75rem; }
 .attachments h4 { margin: 0 0 0.5rem; font-size: 0.875rem; }
@@ -116,7 +117,8 @@ pre.stack-trace { background: #f6f8fa; padding: 1rem; border-radius: 4px; overfl
         foreach (var (info, r) in _results)
         {
             var (badgeClass, badgeText) =
-                r.Quarantined ? ("quarantine", "QUARANTINE")
+                r.Skipped ? ("skip", "SKIP")
+                : r.Quarantined ? ("quarantine", "QUARANTINE")
                 : r.Flaky ? ("flaky", "FLAKY")
                 : r.Passed ? ("pass", "PASS")
                 : ("fail", "FAIL");
@@ -131,6 +133,9 @@ pre.stack-trace { background: #f6f8fa; padding: 1rem; border-radius: 4px; overfl
                 sb.AppendLine("<details>");
                 sb.AppendLine($"<summary><span class=\"badge {badgeClass}\">{badgeText}</span><span class=\"test-name\">{HttpUtility.HtmlEncode(r.TestName)}</span><span class=\"duration\">{r.DurationMs:F0}ms</span></summary>");
                 sb.AppendLine("<div class=\"detail-body\">");
+
+                if (r.Skipped && r.SkipReason is not null)
+                    sb.AppendLine($"<p class=\"skip-reason\">{HttpUtility.HtmlEncode(r.SkipReason)}</p>");
 
                 if (!r.Passed && r.ErrorMessage is not null)
                     sb.AppendLine($"<p class=\"error-msg\">{HttpUtility.HtmlEncode(r.ErrorMessage)}</p>");
