@@ -57,6 +57,8 @@ The substring form belongs to request matching: routes, `WaitForRequestAsync` an
 
 One handler takes a request, rather than each matching handler in turn. Page handlers are consulted before context handlers, and within each the most recently registered matching handler is the one that runs, so registering a second handler for a pattern shadows the first rather than queuing behind it. If the handler that runs returns without calling `FulfillAsync`, `ContinueAsync`, or `AbortAsync`, the request continues as it stands and no other handler is offered it.
 
+A context route registered while a page is already open is also added to that page's own routes, so on that page it ranks as a page route: it shadows an earlier page handler that matches the same request, and a later page handler shadows it. For the same reason, `context.UnrouteAsync(pattern)` without a handler also removes every route that open pages registered for that pattern themselves.
+
 ## Fulfilling Requests
 
 Call `IRoute.FulfillAsync` to respond to the request without ever reaching the network. Provide a `RouteFulfillOptions` record to specify the response.
@@ -159,14 +161,14 @@ The optional `errorCode` parameter maps to a browser network error. Common value
 
 | Error code | Meaning |
 |---|---|
-| `"aborted"` | The request was aborted (default when no code is supplied). |
+| `"aborted"` | The request was aborted. |
 | `"accessdenied"` | Permission was denied. |
 | `"connectionrefused"` | The connection was refused. |
 | `"connectionreset"` | The connection was reset. |
 | `"internetdisconnected"` | No internet connection. |
 | `"namenotresolved"` | DNS resolution failed. |
 | `"timedout"` | The request timed out. |
-| `"failed"` | A generic failure. |
+| `"failed"` | A generic failure (default when no code is supplied, and what an unrecognized code becomes). |
 
 ```csharp
 await page.RouteAsync("**.png**", async route =>
@@ -308,7 +310,7 @@ Resolves when a response whose URL matches `urlPattern` is received.
 Task<IResponse> WaitForResponseAsync(string urlPattern, double? timeout = null);
 ```
 
-Both methods accept an optional `timeout` in milliseconds. The default timeout is inherited from the browser context configuration. A `TimeoutException` is thrown if the event does not occur within the timeout window.
+Both methods accept an optional `timeout` in milliseconds. When it is omitted, the timeout is 30,000 ms. A `TimeoutException` is thrown if the event does not occur within the timeout window.
 
 Combine these with an action that triggers the request to avoid race conditions:
 

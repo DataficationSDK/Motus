@@ -58,19 +58,39 @@ dotnet add package Motus.Abstractions
 ## Usage
 
 ```csharp
+using System;
+using System.Threading.Tasks;
 using Motus.Abstractions;
 
 [MotusPlugin]
-public class RetryClickHook : IPlugin, ILifecycleHook
+public class ActionLogHook : IPlugin, ILifecycleHook
 {
-    public string PluginId => "retry-click";
-    public string Name => "Retry Click";
+    public string PluginId => "action-log";
+    public string Name => "Action Log";
     public string Version => "1.0.0";
+    public string? Author => null;
+    public string? Description => "Writes each action and whether it failed to the console.";
 
     public Task OnLoadedAsync(IPluginContext context)
     {
         context.RegisterLifecycleHook(this);
         return Task.CompletedTask;
     }
+
+    public Task OnUnloadedAsync() => Task.CompletedTask;
+
+    public Task AfterActionAsync(IPage page, string action, ActionResult result)
+    {
+        Console.WriteLine(result.Error is null ? $"{action}: ok" : $"{action}: {result.Error.Message}");
+        return Task.CompletedTask;
+    }
+
+    public Task BeforeNavigationAsync(IPage page, string url) => Task.CompletedTask;
+    public Task AfterNavigationAsync(IPage page, IResponse? response) => Task.CompletedTask;
+    public Task BeforeActionAsync(IPage page, string action) => Task.CompletedTask;
+    public Task OnPageCreatedAsync(IPage page) => Task.CompletedTask;
+    public Task OnPageClosedAsync(IPage page) => Task.CompletedTask;
+    public Task OnConsoleMessageAsync(IPage page, ConsoleMessageEventArgs message) => Task.CompletedTask;
+    public Task OnPageErrorAsync(IPage page, PageErrorEventArgs error) => Task.CompletedTask;
 }
 ```

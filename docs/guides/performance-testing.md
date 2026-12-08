@@ -19,7 +19,7 @@ The `PerformanceMetrics` record carries these fields after each collection:
 | `DomNodeCount` | `int?` | count | DOM node count via CDP `Performance.getMetrics` |
 | `LayoutShifts` | list | -- | Individual layout shift entries with score and source elements |
 
-Metrics that have not been observed (e.g. `Inp` when no interactions occurred) remain `null`. For BiDi transports where CDP performance domains are unavailable, `JsHeapSize` and `DomNodeCount` are `null`.
+Metrics that have not been observed (e.g. `Inp` when no interactions occurred) remain `null`. On Firefox, driven over WebDriver BiDi, the CDP performance domain is unavailable, so `JsHeapSize` and `DomNodeCount` are `null`. The `PerformanceObserver` script is not installed there either, so `Lcp`, `Fcp` and `Inp` are also `null` and `Cls` reads `0`; only `Ttfb`, read from the Navigation Timing API, is collected.
 
 ---
 
@@ -27,7 +27,7 @@ Metrics that have not been observed (e.g. `Inp` when no interactions occurred) r
 
 ### Budget Assertion
 
-`ToMeetPerformanceBudgetAsync` evaluates all configured thresholds against the collected metrics. The budget is resolved from (in order): `[PerformanceBudget]` attribute on the test method, then class, then `motus.config.json`. The assertion fails with a table showing each metric, its threshold, actual value, and how far it exceeded the budget.
+`ToMeetPerformanceBudgetAsync` evaluates all configured thresholds against the collected metrics. The budget is the one the test adapter applied from the `[PerformanceBudget]` attribute (on the test method, else the class), then the `performance` thresholds in `motus.config.json`; [Budget Resolution Order](#budget-resolution-order) gives the full order. The assertion fails with a table showing each metric, its threshold, actual value, and how far it exceeded the budget.
 
 ```csharp
 // Assert all metrics are within the active budget
@@ -117,13 +117,12 @@ The sentinel value `-1` means "not enforced." Zero is a valid threshold.
 
 When `ToMeetPerformanceBudgetAsync` is called, the budget is resolved in this order:
 
-1. Page-level budget set via `PerformanceBudgetContext.SetBudget(page, budget)` (used internally by test adapters)
-2. `[PerformanceBudget]` attribute on the test method
-3. `[PerformanceBudget]` attribute on the test class
-4. `performance` section in `motus.config.json` (or `MOTUS_PERFORMANCE_*` environment variables)
-5. If none of the above provides a budget, the assertion throws `InvalidOperationException`
+1. Page-level budget set via `PerformanceBudgetContext.SetBudget(page, budget)`
+2. Ambient budget for the current async flow, set via `PerformanceBudgetContext.Push(budget)`
+3. `performance` section in `motus.config.json` (or `MOTUS_PERFORMANCE_*` environment variables)
+4. If none of the above provides a budget, the assertion throws `InvalidOperationException`
 
-The built-in test adapters (MSTest, NUnit, xUnit) resolve the `[PerformanceBudget]` attribute during test setup and call `SetBudget` on the page automatically. You only need `PerformanceBudgetContext.SetBudget` directly when assigning a budget programmatically outside a test adapter.
+The assertion does not read attributes itself. The built-in test adapters (MSTest, NUnit, xUnit) read `[PerformanceBudget]` during test setup, taking the attribute on the test method or, when the method has none, the one on the class, and pass that budget to both `SetBudget` and `Push`. At teardown they remove it with `ClearBudget(page)` and `Clear()`. You only need these calls directly when assigning a budget programmatically outside a test adapter.
 
 ---
 
@@ -142,7 +141,7 @@ The built-in `PerformanceMetricsCollector` is an `ILifecycleHook` that handles a
 ### Enabling in Code
 
 ```csharp
-var browser = await Motus.LaunchAsync(new LaunchOptions
+var browser = await MotusLauncher.LaunchAsync(new LaunchOptions
 {
     Performance = new PerformanceOptions
     {
@@ -163,7 +162,7 @@ var browser = await Motus.LaunchAsync(new LaunchOptions
 
 ## CLI Integration
 
-The `--perf-budget` flag enables performance budget enforcement from the command line. When set, it enables the performance collector and fails tests that exceed their configured budgets.
+The `--perf-budget` flag enables performance budget enforcement from the command line. When set, it enables the performance collector and fails tests whose metrics exceed the thresholds in the `performance` section of `motus.config.json` (or the `MOTUS_PERFORMANCE_*` environment variables). It does not read `[PerformanceBudget]` attributes; those apply only where a test calls `ToMeetPerformanceBudgetAsync`.
 
 ```bash
 # Enable performance budget enforcement
@@ -176,7 +175,7 @@ motus run MyTests.dll --perf-budget --a11y enforce
 motus run MyTests.dll --perf-budget --reporter html:./reports/result.html
 ```
 
-When `--perf-budget` is active, a test that passes functionally but exceeds any budget threshold is marked as failed with a message indicating which metrics were over budget.
+When `--perf-budget` is active, a test that passes functionally but exceeds any configured threshold is marked as failed with a message indicating which metrics were over budget.
 
 ---
 

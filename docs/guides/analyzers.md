@@ -47,14 +47,14 @@ The analyzers target `netstandard2.0` and are built against Roslyn 4.12, so they
 **Example - flagged code:**
 
 ```csharp
-page.ClickAsync("#submit");           // MOT001
-page.Locator("#name").FillAsync("x"); // MOT001
+page.Locator("#submit").ClickAsync();  // MOT001
+page.Locator("#name").FillAsync("x");  // MOT001
 ```
 
 **Example - after applying the code fix:**
 
 ```csharp
-await page.ClickAsync("#submit");
+await page.Locator("#submit").ClickAsync();
 await page.Locator("#name").FillAsync("x");
 ```
 
@@ -71,14 +71,14 @@ The code fix also adds the `async` modifier to the enclosing method if it is mis
 | Category | `Motus.Usage` |
 | Code fix | Yes - "Replace with WaitForLoadStateAsync" |
 
-**What it detects.** Any call to `Task.Delay` or `Thread.Sleep` inside a test method. Hardcoded delays make tests slow and unreliable. The browser may not have finished loading when the delay expires, or the delay may be far longer than necessary.
+**What it detects.** Any call to `Task.Delay` or `Thread.Sleep`, wherever it appears in the project, not only in test methods. Hardcoded delays make tests slow and unreliable. The browser may not have finished loading when the delay expires, or the delay may be far longer than necessary.
 
 **Example - flagged code:**
 
 ```csharp
 await page.GotoAsync("https://example.com");
 await Task.Delay(2000);                         // MOT002
-Assert.IsTrue(await page.IsVisibleAsync("#hero"));
+Assert.IsTrue(await page.Locator("#hero").IsVisibleAsync());
 ```
 
 **Example - after applying the code fix:**
@@ -86,7 +86,7 @@ Assert.IsTrue(await page.IsVisibleAsync("#hero"));
 ```csharp
 await page.GotoAsync("https://example.com");
 await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
-Assert.IsTrue(await page.IsVisibleAsync("#hero"));
+Assert.IsTrue(await page.Locator("#hero").IsVisibleAsync());
 ```
 
 The code fix performs a best-effort search for an `IPage` variable or parameter in scope to use as the receiver. Review the emitted call and adjust the `LoadState` argument if a different wait condition is more appropriate for your scenario.
@@ -106,7 +106,7 @@ The code fix performs a best-effort search for an `IPage` variable or parameter 
 
 - **Deeply nested selector** - four or more descendant combinators, e.g. `div > ul > li > a > span`.
 - **Chained `:nth-child` selectors** - two or more `:nth-child(...)` pseudo-classes in the same selector expression.
-- **Auto-generated class name** - a class token that matches the pattern `word-hexhex` (five to eight hex digits), which is characteristic of CSS Modules and CSS-in-JS hashes.
+- **Auto-generated class name** - a run of letters, a hyphen, and five to eight lowercase hex digits (`word-hexhex`), which is characteristic of CSS Modules and CSS-in-JS hashes. The pattern is matched anywhere in the selector, so an id or attribute value of that shape is reported too.
 
 **Example - flagged code:**
 
@@ -119,7 +119,7 @@ page.Locator(".button-3fa2c1e8");                        // MOT003: auto-generat
 **Recommended action.** Replace fragile selectors with semantic alternatives:
 
 ```csharp
-page.GetByRole(AriaRole.Link, new() { Name = "Details" });
+page.GetByRole("link", "Details");
 page.GetByTestId("submit-button");
 page.GetByLabel("Email address");
 ```
@@ -162,20 +162,20 @@ await using var context = await browser.NewContextAsync();
 | Category | `Motus.Automation` |
 | Code fix | No |
 
-**What it detects.** A call to a locator-creating method (`Locator`, `GetByRole`, `GetByText`, `GetByLabel`, `GetByPlaceholder`, `GetByTestId`, `GetByTitle`, `GetByAltText`, `First`, `Last`, `Nth`, or `Filter`) on an `IPage`, `ILocator`, or `IFrame` where the result is discarded. Locators are lazy and have no observable effect unless an action or assertion is called on them.
+**What it detects.** A call to a locator-creating method (`Locator`, `GetByRole`, `GetByText`, `GetByLabel`, `GetByPlaceholder`, `GetByTestId`, `GetByTitle`, `GetByAltText`, `Nth`, or `Filter`) on an `IPage`, `ILocator`, or `IFrame` where the result is discarded. Locators are lazy and have no observable effect unless an action or assertion is called on them.
 
 **Example - flagged code:**
 
 ```csharp
 page.Locator("#username");            // MOT005
-page.GetByRole(AriaRole.Button);      // MOT005
+page.GetByRole("button");             // MOT005
 ```
 
 **Recommended action.** Either chain an action onto the locator call or assign the result to a variable for later use:
 
 ```csharp
 await page.Locator("#username").FillAsync("alice");
-var submitButton = page.GetByRole(AriaRole.Button, new() { Name = "Submit" });
+var submitButton = page.GetByRole("button", "Submit");
 await submitButton.ClickAsync();
 ```
 
@@ -190,7 +190,7 @@ await submitButton.ClickAsync();
 | Category | `Motus.Usage` |
 | Code fix | No |
 
-**What it detects.** A string literal passed to `Locator(...)` that begins with one of the deprecated engine prefix tokens: `css=`, `xpath=`, `text=`, or `id=`. These prefixes are a legacy selector engine syntax. Modern Motus code should use the dedicated locator methods or bare CSS/XPath without a prefix.
+**What it detects.** A string literal passed to `Locator(...)` that begins with one of the deprecated engine prefix tokens: `css=`, `xpath=`, `text=`, or `id=`. These prefixes are a legacy selector engine syntax. Modern Motus code should use the dedicated locator methods or bare CSS without a prefix. XPath has no bare form: a selector such as `//button[@id='x']` is read as CSS, so an XPath selector keeps its `xpath=` prefix and MOT006 still reports it.
 
 **Example - flagged code:**
 
@@ -205,7 +205,7 @@ page.Locator("id=username");             // MOT006
 
 ```csharp
 page.Locator("#main-nav");
-page.Locator("//button[@id='x']");
+page.Locator("button#x");
 page.GetByText("Sign in");
 page.Locator("#username");
 ```
@@ -300,4 +300,4 @@ dotnet_diagnostic.MOT007.severity = suggestion
 
 - [Configuration](configuration.md) - configuring browser launch options that affect disposal patterns
 - [Testing Frameworks](testing-frameworks.md) - `MotusTestBase` and fixture lifecycle, which MOT004 complements
-- [Recording and Code Generation](recording-and-codegen.md) - generated code already conforms to all analyzer rules
+- [Recording and Code Generation](recording-and-codegen.md) - generating tests and page objects from a live browser

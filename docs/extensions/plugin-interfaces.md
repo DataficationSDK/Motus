@@ -13,7 +13,7 @@ Motus exposes eight extensibility interfaces that plugins can implement to parti
 | Member | Return Type | Description |
 |---|---|---|
 | `StrategyName` | `string` | The prefix used in selector strings (e.g. `"data-test"` for `data-test=login-btn`). |
-| `Priority` | `int` | Precedence when multiple strategies can resolve the same selector. Higher value wins. |
+| `Priority` | `int` | Order in which recording and codegen try strategies when generating a selector. Higher value is tried first. Resolution does not use it: a selector goes to the strategy whose `StrategyName` matches its prefix, and registering a strategy under a name already registered replaces the earlier one. |
 | `ResolveAsync(string selector, IFrame frame, bool pierceShadow = true, CancellationToken ct = default)` | `Task<IReadOnlyList<IElementHandle>>` | Resolves the selector expression to all matching elements within the given frame. |
 | `GenerateSelector(IElementHandle element, CancellationToken ct = default)` | `Task<string?>` | Generates the best selector for the given element, or `null` if this strategy cannot produce one. |
 
@@ -21,7 +21,7 @@ Motus exposes eight extensibility interfaces that plugins can implement to parti
 
 `ResolveAsync` is called on every element lookup that uses the registered prefix. It must be safe to call concurrently from parallel test workers. Returning an empty list is the correct response when no elements match; throwing an exception aborts the current action and propagates as a test failure.
 
-`GenerateSelector` is called during recording and codegen. Returning `null` signals that this strategy passes on the element; another strategy or the built-in fallback will be tried.
+`GenerateSelector` is called during recording and codegen. Returning `null` signals that this strategy passes on the element; another strategy or the built-in fallback will be tried. Return the selector with its prefix (`data-test=login-btn`, not `login-btn`): the recorded code passes it to `Locator`, and only the prefix routes it back to this strategy. A locator hands `ResolveAsync` the text after the prefix, while recording and codegen check a generated selector by passing it to `ResolveAsync` whole, so accept both forms.
 
 While recording, `GenerateSelector` runs after the page has handled the action, so it sees the element as the page's own handlers left it. A button that relabels itself on click, a "Copy" that becomes "Copied!", reads with its new label by then, and a selector built from that label finds nothing when the recorded test replays. The built-in strategies avoid this by also building their selectors inside the page's event, before those handlers run. A custom strategy that reads text or other state a click can change should keep that in mind.
 
@@ -41,16 +41,21 @@ public sealed class DataTestIdStrategy : ISelectorStrategy
         bool pierceShadow = true,
         CancellationToken ct = default)
     {
-        var jsSelector = $"[data-test=\"{selector}\"]";
-        return await frame.QuerySelectorAllAsync(jsSelector);
+        var value = selector.StartsWith("data-test=", StringComparison.Ordinal)
+            ? selector["data-test=".Length..]
+            : selector;
+        var cssSelector = $"[data-test=\"{value}\"]";
+        return await frame
+            .Locator(cssSelector, new LocatorOptions { PierceShadow = pierceShadow })
+            .ElementHandlesAsync();
     }
 
     public async Task<string?> GenerateSelector(
         IElementHandle element,
         CancellationToken ct = default)
     {
-        var value = await element.GetAttributeAsync("data-test");
-        return value is not null ? value : null;
+        var value = await element.GetAttributeAsync("data-test", ct);
+        return value is not null ? $"data-test={value}" : null;
     }
 }
 ```
@@ -172,13 +177,13 @@ await page.WaitForConditionAsync("network-idle", new WaitConditionOptions { Time
 
 ### Supporting Types
 
-`TestSuiteInfo(string SuiteName, int TestCount, IReadOnlyList<string>? Tags)` carries suite-level metadata at run start.
+`TestSuiteInfo(string SuiteName, int TestCount, IReadOnlyList<string>? Tags, int? ShardIndex, int? ShardTotal)` carries suite-level metadata at run start. `ShardIndex` and `ShardTotal` identify the shard when the run is sharded.
 
 `TestInfo(string TestName, string SuiteName, IReadOnlyList<string>? Tags)` identifies the current test.
 
-`TestResult(string TestName, bool Passed, double DurationMs, string? ErrorMessage, string? StackTrace, IReadOnlyList<string>? Attachments)` carries the outcome. `Attachments` contains file paths to screenshots, traces, or other artifacts captured during the test.
+`TestResult(string TestName, bool Passed, double DurationMs, string? ErrorMessage, string? StackTrace, IReadOnlyList<string>? Attachments, bool Flaky, bool Quarantined, int Attempts)` carries the outcome. `Attachments` contains file paths to screenshots, traces, or other artifacts captured during the test. `Flaky`, `Quarantined` and `Attempts` describe retries and quarantine.
 
-`TestRunSummary(string SuiteName, int Passed, int Failed, int Skipped, double TotalDurationMs)` provides aggregate counts for the completed run.
+`TestRunSummary(string SuiteName, int Passed, int Failed, int Skipped, double TotalDurationMs, int Flaky, int Quarantined)` provides aggregate counts for the completed run.
 
 ### Lifecycle Notes
 
@@ -427,15 +432,24 @@ All three methods are synchronous, safe to call from any thread, and never throw
 ```csharp
 using Motus.Abstractions;
 
-public sealed class MyPlugin : IMotusPlugin
+public sealed class MyPlugin : IPlugin
 {
     private IMotusLogger _logger = null!;
 
-    public void Initialize(IPluginContext context)
+    public string PluginId => "mycompany.my-plugin";
+    public string Name => "My Plugin";
+    public string Version => "1.0.0";
+    public string? Author => "My Company";
+    public string? Description => null;
+
+    public Task OnLoadedAsync(IPluginContext context)
     {
         _logger = context.CreateLogger(nameof(MyPlugin));
         _logger.Log("Plugin initialized.");
+        return Task.CompletedTask;
     }
+
+    public Task OnUnloadedAsync() => Task.CompletedTask;
 }
 ```
 
@@ -443,7 +457,7 @@ public sealed class MyPlugin : IMotusPlugin
 
 ## IPluginContext
 
-`IPluginContext` is provided to every plugin's `Initialize` method. It is the sole registration point for all extensions and the factory for scoped loggers. Registrations made outside of `Initialize` are not guaranteed to take effect before the first test runs.
+`IPluginContext` is provided to every plugin's `OnLoadedAsync` method. It is the sole registration point for all extensions and the factory for scoped loggers. Registrations made outside of `OnLoadedAsync` are not guaranteed to take effect before the first test runs.
 
 ### Members
 
@@ -461,9 +475,15 @@ public sealed class MyPlugin : IMotusPlugin
 ```csharp
 using Motus.Abstractions;
 
-public sealed class MyPlugin : IMotusPlugin
+public sealed class MyPlugin : IPlugin
 {
-    public void Initialize(IPluginContext context)
+    public string PluginId => "mycompany.my-plugin";
+    public string Name => "My Plugin";
+    public string Version => "1.0.0";
+    public string? Author => "My Company";
+    public string? Description => null;
+
+    public Task OnLoadedAsync(IPluginContext context)
     {
         var logger = context.CreateLogger(nameof(MyPlugin));
 
@@ -474,6 +494,9 @@ public sealed class MyPlugin : IMotusPlugin
         context.RegisterAccessibilityRule(new ImageAltTextRule());
 
         logger.Log("All extensions registered.");
+        return Task.CompletedTask;
     }
+
+    public Task OnUnloadedAsync() => Task.CompletedTask;
 }
 ```

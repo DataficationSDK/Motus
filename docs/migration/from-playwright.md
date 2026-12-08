@@ -14,7 +14,7 @@ Playwright for .NET ships a bundled Node.js process (`playwright.ps1` / `playwri
 
 ### Direct CDP / BiDi protocol
 
-Because Motus connects directly to the browser, every command is a raw Chrome DevTools Protocol (CDP) message for Chromium-family browsers, or a WebDriver BiDi message for Firefox. There is no intermediate translation layer. This makes network traces easier to read and allows you to send arbitrary protocol commands without leaving the Motus API.
+Because Motus connects directly to the browser, there is no automation server between your code and it. Chromium-family browsers are driven with Chrome DevTools Protocol (CDP) messages. Firefox is driven with WebDriver BiDi: the engine makes the same CDP-shaped calls for every browser, and for Firefox a translation layer inside Motus rewrites each one into its BiDi equivalent. Motus has no public API for sending raw protocol commands; to see the traffic, turn on the protocol log described in [Troubleshooting with the protocol log](../guides/configuration.md#troubleshooting-with-the-protocol-log).
 
 ### Plugin-based extensibility
 
@@ -22,7 +22,6 @@ Motus exposes an `IPluginContext` on every `IBrowserContext` (via `context.GetPl
 
 - `ISelectorStrategy` - custom selector engines (equivalent to Playwright's `selectors.register`)
 - `ILifecycleHook` - callbacks fired around page creation, navigation, and context teardown
-- `INetworkInterceptor` - context-scoped request/response hooks beyond simple `RouteAsync` patterns
 
 Playwright's extensibility is limited to JavaScript-side selector engines and browser context options; Motus hooks are pure .NET.
 
@@ -32,7 +31,7 @@ Motus serializes all CDP/BiDi messages using `System.Text.Json` source generatio
 
 ### Built-in accessibility testing
 
-`Expect.That(locator)` and `Expect.That(page)` include accessibility-oriented assertions (`ToPassAxeAsync`, `ToHaveAccessibleNameAsync`) without requiring a third-party package. Playwright delegates accessibility auditing to the separate `axe-playwright` ecosystem package.
+`Expect.That(locator)` and `Expect.That(page)` include accessibility-oriented assertions (`ToPassAccessibilityAuditAsync`, `ToHaveAccessibleNameAsync`) without requiring a third-party package. Playwright delegates accessibility auditing to the separate `axe-playwright` ecosystem package.
 
 ---
 
@@ -42,8 +41,8 @@ Motus serializes all CDP/BiDi messages using `System.Text.Json` source generatio
 
 | Playwright for .NET | Motus |
 |---|---|
-| `Microsoft.Playwright` | `Motus.Abstractions` (interfaces) |
-| `Microsoft.Playwright` | `Motus` (launcher, options) |
+| `Microsoft.Playwright` | `Motus.Abstractions` (interfaces, options, enums and other types) |
+| `Microsoft.Playwright` | `Motus` (`MotusLauncher`) |
 | `Microsoft.Playwright` | `Motus.Assertions` (`Expect`) |
 | `Microsoft.Playwright.MSTest` | `Motus.Testing.MSTest` |
 
@@ -265,7 +264,7 @@ Most CSS and text selectors work identically in both frameworks. The differences
 | Placeholder | `page.GetByPlaceholder("user@example.com")` | `page.GetByPlaceholder("user@example.com")` |
 | Alt text | `page.GetByAltText("Company logo")` | `page.GetByAltText("Company logo")` |
 | Title | `page.GetByTitle("Close dialog")` | `page.GetByTitle("Close dialog")` |
-| Custom engine | `selectors.RegisterAsync("tag", ...)` (JS-only) | `pluginContext.Register(new MyStrategy())` (.NET) |
+| Custom engine | `selectors.RegisterAsync("tag", ...)` (JS-only) | `pluginContext.RegisterSelectorStrategy(new MyStrategy())` (.NET) |
 
 Both text forms match the innermost element holding the text, as in Playwright, and resolve exactly as `GetByText(text)` and `GetByText(text, exact: true)` do. Motus reads only the double-quoted exact form and takes everything between the quotes literally, with no escapes. Playwright's single-quoted and `/regex/` forms of `text=` have no Motus equivalent.
 
@@ -290,10 +289,10 @@ await Expect(response).ToBeOKAsync();
 await Expect.That(locator).ToBeVisibleAsync();
 await Expect.That(locator).ToHaveTextAsync("Hello");
 await Expect.That(page).ToHaveTitleAsync("Home");
-await Expect.That(response).ToBeOKAsync();
+await Expect.That(response).ToBeOkAsync();
 ```
 
-The assertion methods themselves (`ToBeVisibleAsync`, `ToHaveTextAsync`, `ToBeCheckedAsync`, `ToBeDisabledAsync`, `ToBeEnabledAsync`, `ToBeHiddenAsync`, `ToBeEmptyAsync`, `ToHaveValueAsync`, `ToHaveCountAsync`, `ToHaveAttributeAsync`, `ToHaveClassAsync`, `ToContainTextAsync`, `ToHaveURLAsync`, `ToHaveTitleAsync`, `ToBeOKAsync`) carry identical names and semantics.
+Most assertion methods (`ToBeVisibleAsync`, `ToHaveTextAsync`, `ToBeCheckedAsync`, `ToBeDisabledAsync`, `ToBeEnabledAsync`, `ToBeHiddenAsync`, `ToBeEmptyAsync`, `ToHaveValueAsync`, `ToHaveCountAsync`, `ToHaveAttributeAsync`, `ToHaveClassAsync`, `ToContainTextAsync`, `ToHaveTitleAsync`) carry the same names in both. Two are spelled differently: Playwright's `ToHaveURLAsync` is `ToHaveUrlAsync` in Motus, and `ToBeOKAsync` is `ToBeOkAsync`. [LocatorAssertions Methods](../architecture/selectors-and-assertions.md#locatorassertions-methods) and the tables after it say exactly what each Motus assertion checks.
 
 The `Expect.That` overloads accept `ILocator`, `IPage`, and `IResponse`, matching the subjects supported by Playwright's `Expect`.
 
@@ -366,25 +365,31 @@ export default defineConfig({
 
 ### Motus
 
-Motus reads an optional `motus.config.json` file from the working directory (or the path set in the `MOTUS_CONFIG` environment variable). The same values can also be supplied programmatically via `LaunchOptions` and `ContextOptions`.
+Motus reads an optional `motus.config.json` file. It looks in the current directory and then in each parent directory in turn, and uses the first one it finds. Launch and context settings can also be supplied programmatically via `LaunchOptions` and `ContextOptions`.
 
 ```json
 {
-  "headless": true,
-  "channel": "chrome",
-  "slowMo": 0,
-  "timeout": 30000,
-  "viewport": { "width": 1280, "height": 720 },
-  "baseURL": "http://localhost:5000",
-  "tracing": {
-    "onFailure": true
+  "launch": {
+    "headless": true,
+    "channel": "chrome",
+    "slowMo": 0,
+    "timeout": 30000
+  },
+  "context": {
+    "viewport": { "width": 1280, "height": 720 }
+  },
+  "assertions": {
+    "timeout": 5000
+  },
+  "failure": {
+    "trace": true
   }
 }
 ```
 
-All keys in `motus.config.json` correspond directly to property names on `LaunchOptions` and `ContextOptions`. There is no CLI toolchain; configuration is consumed at runtime by `MotusLauncher.LaunchAsync`, which merges file-based settings with any programmatic overrides (`ConfigMerge.ApplyConfig`).
+Settings are grouped into sections such as `launch`, `context`, `assertions` and `failure`, and only some `LaunchOptions` and `ContextOptions` properties have a counterpart in the file. There is no base URL setting, for example, so set `ContextOptions.BaseURL` in code. [Configuration](../guides/configuration.md) lists every section. No build step processes the file; it is read at runtime: `MotusLauncher.LaunchAsync` merges the `launch` section into the `LaunchOptions` it is given, and `IBrowser.NewContextAsync` merges the `context` section into the `ContextOptions` (`ConfigMerge.ApplyConfig`).
 
-Environment variables prefixed with `MOTUS_` override individual config values and take the highest precedence (for example, `MOTUS_HEADLESS=false`).
+Environment variables prefixed with `MOTUS_` override the values in the file (for example, `MOTUS_HEADLESS=false`). Options set in code override both, except that a property left at its default value counts as unset, so the file or an environment variable fills it in.
 
 ---
 
@@ -443,8 +448,10 @@ Do a project-wide search-and-replace:
 | Find | Replace |
 |---|---|
 | `Expect(` | `Expect.That(` |
+| `.ToHaveURLAsync(` | `.ToHaveUrlAsync(` |
+| `.ToBeOKAsync(` | `.ToBeOkAsync(` |
 
-The assertion method names are unchanged so no further edits are needed on assertion lines.
+The other assertion method names are unchanged, so no further edits are needed for them on assertion lines.
 
 ### 6. Update test base class
 

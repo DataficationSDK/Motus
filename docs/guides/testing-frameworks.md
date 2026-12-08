@@ -6,7 +6,7 @@ Motus ships first-class test helpers for MSTest, NUnit, and xUnit. Each package 
 
 ## MSTest
 
-Package: `Motus.Testing.MSTest` for MSTest 3, `Motus.Testing.MSTest.v4` for MSTest 4
+Package: `Motus.Testing.MSTest` for MSTest 3 (3.5.2 or later), `Motus.Testing.MSTest.v4` for MSTest 4 (4.0.0 or later)
 
 ### MSTest 3 and MSTest 4
 
@@ -15,13 +15,13 @@ MSTest 4 renamed the assemblies its types live in, and MSTest recognizes an inhe
 | Your test project uses | Reference |
 |---|---|
 | MSTest 4.x, which `dotnet new mstest` creates | `Motus.Testing.MSTest.v4` |
-| MSTest 3.x | `Motus.Testing.MSTest` |
+| MSTest 3.5.2 or a later 3.x | `Motus.Testing.MSTest` |
 
 Both packages use the namespace `Motus.Testing.MSTest` and contain the same types, so moving a suite from MSTest 3 to 4 changes the package reference and nothing in the tests. Reference one or the other, not both. `Motus.Testing.MSTest` accepts MSTest 3 only, so a project on MSTest 4 that references it gets a `NU1608` warning at restore rather than tests that quietly never get a page.
 
 ### MotusTestBase
 
-Inherit from `MotusTestBase` to receive a fully managed `IBrowserContext` and `IPage` for every test. A single browser is shared across the entire assembly and is stored in a static `BrowserFixture`. It launches when the first test needs it, so no assembly setup is required. Because each test gets its own context, the class is safe to use with `[Parallelize]`.
+Inherit from `MotusTestBase` to receive a fully managed `IBrowserContext` and `IPage` for every test. A single browser is shared across the entire assembly and is stored in a static `BrowserFixture`. It launches when the first test needs it, so no assembly setup is required. Because each test gets its own context, the class is safe to use with `[Parallelize]`. At most four contexts are open at once across the process (see [BrowserFixture](#browserfixture)), so a fifth test running in parallel waits in its `[TestInitialize]` until another test's context closes.
 
 | Member | Description |
 |---|---|
@@ -111,7 +111,7 @@ public class HomePageTests : MotusTestBase
 
 A browser that dies mid-test takes the verdict with it. Nothing was established about the page, and what the run reports is a connection closing rather than anything the test set out to check. Browsers do occasionally die, more often on shared build hardware than on a desk, and a red build that a second run turns green is how a team learns to stop reading red builds.
 
-Use `[MotusTestClass]` in place of `[TestClass]` to run each test in the class again when the browser goes away underneath it:
+Use `[MotusTestClass]` in place of `[TestClass]` to run each test in the class again when the browser, or a page or frame the test was using, closes underneath it:
 
 ```csharp
 [MotusTestClass]
@@ -120,14 +120,14 @@ public class CheckoutTests : MotusTestBase
     [TestMethod]
     public async Task CartTotalUpdatesAsync()
     {
-        // Retried only if the browser disconnects.
+        // Retried only if the browser, page or frame closes under it.
     }
 }
 ```
 
-**Only a lost browser is retried.** A failed assertion is a result, and repeating it until it agrees would hide the very thing the suite exists to find. Browser loss is detected by a `MotusTargetClosedException` anywhere in the exception chain, not by a heuristic on the message.
+**Only a closed browser, page or frame is retried.** A failed assertion is a result, and repeating it until it agrees would hide the very thing the suite exists to find. The closing is detected by a `MotusTargetClosedException` anywhere in the exception chain, not by a heuristic on the message. Motus throws it when the connection to the browser is lost, and also when the page or frame a command or wait was aimed at goes away, such as a page that closes while an action waits for its element, or a frame that is detached.
 
-The attempt that follows gets a browser of its own. The fixture starts replacing the dead one the moment it sees the disconnect, and `MotusTestBase` waits for that to finish while building the next context. A retry is announced on standard error in the same shape the Motus runner uses, so a test that passes only on a second attempt is visible in the log rather than silently green.
+When the browser was lost, the attempt that follows gets a browser of its own. The fixture starts replacing the dead one the moment it sees the disconnect, and `MotusTestBase` waits for that to finish while building the next context. A retry is announced on standard error in the same shape the Motus runner uses, so a test that passes only on a second attempt is visible in the log rather than silently green.
 
 `Retries` defaults to 1 and can be raised on the class:
 
@@ -137,13 +137,13 @@ The attempt that follows gets a browser of its own. The fixture starts replacing
 
 `[MotusTestMethod]` applies the same behavior to a single method, with its own `Retries`. A method that carries it keeps its own setting even inside a `[MotusTestClass]`. It also has a constructor that wraps another `TestMethodAttribute`, so a custom test-method attribute keeps its behavior and only gains the retry.
 
-This covers the narrow case of the browser vanishing. For retry policies, flake detection, and quarantine across a whole suite, use the `motus run` CLI and see [Flaky Tests and Quarantine](flaky-tests-and-quarantine.md).
+This covers the narrow case of the browser, a page or a frame vanishing. For retry policies, flake detection, and quarantine across a whole suite, use the `motus run` CLI and see [Flaky Tests and Quarantine](flaky-tests-and-quarantine.md).
 
 ---
 
 ## NUnit
 
-Package: `Motus.Testing.NUnit`
+Package: `Motus.Testing.NUnit`, built for NUnit 4. It depends on NUnit 4.3.2 or later.
 
 ### MotusTestBase
 
@@ -206,7 +206,7 @@ public class HomePageTests : MotusTestBase
 
 ## xUnit
 
-Package: `Motus.Testing.xUnit`
+Package: `Motus.Testing.xUnit`, built for xUnit v2. It depends on `xunit.core` 2.9.3 or later. xUnit v3 (the `xunit.v3` packages) is not supported.
 
 xUnit does not support class-level setup hooks, so Motus uses the xUnit fixture system directly. Declare `BrowserContextFixture` as a class fixture and each test class gets its own context and page, with nothing else to set up.
 
@@ -507,7 +507,7 @@ public async Task Checkout_PaysByCard()
 
 ```csharp
 var fixture = new BrowserFixture();
-await fixture.InitializeAsync(options); // retries up to 3 times on transient launch failure
+await fixture.InitializeAsync(options); // up to 3 launch attempts if the launch fails
 IBrowserContext ctx = await fixture.NewContextAsync(contextOptions);
 // ...
 await fixture.DisposeAsync();
@@ -522,11 +522,12 @@ IBrowserContext ctx = await fixture.NewContextAsync(contextOptions);
 
 Key behaviors:
 
-- **Launch retry.** `InitializeAsync` retries browser launch up to three times with increasing delays (1 s, 2 s). This avoids flaky failures on CI runners where antivirus software can delay process creation.
+- **Launch retry.** `InitializeAsync` makes up to three launch attempts, retrying after any failure with increasing delays (1 s, 2 s). This avoids flaky failures on CI runners where antivirus software can delay process creation.
 - **Lazy launch.** `EnsureInitializedAsync` launches only when the fixture has no browser. Concurrent callers share one launch, a call during a crash restart waits for that restart rather than starting a second browser, and a call after `DisposeAsync` launches again. A failed launch is rethrown to callers for 30 seconds without another attempt.
 - **Replacing the browser.** Calling `InitializeAsync` on a fixture that already has a browser closes that browser and launches a new one with the given options. Call it before tests start, not while they are using the current browser.
 - **Auto-restart on crash.** The fixture subscribes to `IBrowser.Disconnected`. When Chrome crashes or becomes unresponsive (detected by the heartbeat or `Process.Exited`), the fixture automatically disposes the dead browser and launches a replacement with retry. The test that was running when the crash occurred fails normally; subsequent tests proceed against the fresh browser.
 - **Restart coordination.** A `SemaphoreSlim` gate ensures that `NewContextAsync` callers block briefly if a restart is in progress rather than racing against a dead browser. This is transparent to test code and works correctly with parallel test execution (`[Parallelize]`, `[Parallelizable]`, and xUnit parallel collections).
+- **Context limit.** At most four contexts from `NewContextAsync` are open at once in the whole process, counted across every `BrowserFixture` whatever the test framework. A further call waits until a context is returned through `CloseContextAsync`. A context closed with `context.CloseAsync()` instead keeps its place.
 - `Browser` throws `InvalidOperationException` if accessed before `InitializeAsync` completes.
 - `DisposeAsync` unsubscribes from browser events, closes, and releases the browser process.
 - **Process exit.** A browser the fixture launched is killed and its temporary profile deleted when the process exits, if `DisposeAsync` was never called. Test hosts can end the process within a fraction of a second of exit starting, so this is a safety net; dispose the fixture when you have a natural point to do it.

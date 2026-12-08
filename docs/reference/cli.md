@@ -40,7 +40,7 @@ motus run bin/Release/net10.0/MyTests.dll --filter Checkout --workers 4
 # Write a JUnit file for CI as well as the console table
 motus run bin/Release/net10.0/MyTests.dll --reporter console --reporter junit:results.xml
 
-# One shard of four, retrying a lost browser twice
+# One shard of four, retrying a test whose browser, page or frame closed up to twice
 motus run bin/Release/net10.0/MyTests.dll --shard 1/4 --retries 2
 ```
 
@@ -54,12 +54,14 @@ motus run bin/Release/net10.0/MyTests.dll --shard 1/4 --retries 2
 | `--a11y` | none | Accessibility audits for the run: `off` switches them off, `warn` reports violations, `enforce` also fails tests with error-severity violations, and with warning-severity ones unless `accessibility.includeWarnings` is `false`. Outranks `accessibility.mode` in `motus.config.json`; options set in code outrank it. Any other value stops the run with exit code `1`. |
 | `--perf-budget` | `false` | Enforce the performance budget from configuration. |
 | `--coverage` | none | Collect coverage and report it: `console`, `html:<dir>`, `cobertura:<path>`. Repeat for more than one. |
-| `--retries` | `0` | Extra attempts for a failing test. |
-| `--retry-policy` | `transient` | Which failures `--retries` re-runs: `transient` for a lost browser only, `flake` for any failure. |
-| `--fail-on-flaky` | `false` | Exit non-zero when any test is flaky. By default a flaky test passes with a warning. |
-| `--quarantine` | none | Path to a quarantine list file. Listed tests run and report but do not gate the run. |
-| `--flaky-history` | none | Path to a JSON file accumulating per-test run, failure and flaky-pass counts. |
-| `--shard` | none | Run one shard: `<index>/<total>`, 1-based, for example `1/4`. |
+| `--retries` | `flaky.retries`, else `0` | Extra attempts for a failing test. |
+| `--retry-policy` | `flaky.retryPolicy`, else `transient` | Which failures `--retries` re-runs: `transient` for a test whose browser, page or frame closed under it, `flake` for any failure. |
+| `--fail-on-flaky` | `flaky.failOnFlaky`, else `false` | Exit non-zero when any test is flaky. By default a flaky test passes with a warning. |
+| `--quarantine` | `flaky.quarantinePath`, else none | Path to a quarantine list file. Listed tests run and report but do not gate the run. |
+| `--flaky-history` | `flaky.historyPath`, else none | Path to a JSON file accumulating per-test run, failure and flaky-pass counts. |
+| `--shard` | `shard.index` and `shard.total`, else none | Run one shard: `<index>/<total>`, 1-based, for example `1/4`. |
+
+The retry, flake and shard options fall back to the `flaky` and `shard` settings in `motus.config.json` or their `MOTUS_*` environment variables when they are not given. `motus run --help` prints `-1` as the default of `--retries`, which stands for "not given".
 
 The output path for a reporter is part of its value, so it is `--reporter junit:results.xml` rather than a separate flag. A value that names no reporter, `--reporter junit` with no path among them, stops the run with an error before any test starts.
 
@@ -150,17 +152,25 @@ Downloads a browser into the local cache.
 
 ```bash
 motus install
-motus install --channel chrome
-motus install --revision 1421000
+motus install --revision 149.0.7827.156
+motus install --channel firefox
 ```
 
 | Option | Default | Description |
 |---|---|---|
-| `--channel` | `chromium` | Browser to install: `chromium`, `chrome`, `edge`, `firefox`. |
-| `--revision` | latest | Install one exact revision instead of resolving the current one. |
+| `--channel` | `chromium` | Browser to install: `chromium`, `chrome`, `edge`, `firefox`. See below for what each one does. |
+| `--revision` | current stable | Chrome for Testing version to download, for example `149.0.7827.156`, instead of the current stable one. Applies to `chromium` only. |
 | `--path` | default cache | Override the browser cache directory. |
 
-Pinning a revision is what makes a CI run reproducible when the stable channel moves. A launch that names no browser, or names `chromium`, uses the browser installed into the default cache, ahead of one installed on the machine. The command also prints the path it installed to, which is the value to hand to `launch.executablePath` or `MOTUS_EXECUTABLE_PATH` to name it explicitly, and which a download made with `--path` needs. See [Browser Lifecycle](../architecture/browser-lifecycle.md).
+What the command does depends on the channel:
+
+- `chromium` downloads a Chrome for Testing build into the cache.
+- `firefox` downloads and installs Firefox into the cache on Windows. On macOS and Linux it downloads nothing and prints how to install Firefox with the system package manager.
+- `chrome` and `edge` are not downloaded. The command prints that they should be installed system-wide, and they must already be on the machine.
+
+The command exits `0` for each of these, including the cases that install nothing.
+
+Pinning a revision is what makes a CI run reproducible when the stable channel moves. A launch that names no browser, or names `chromium`, uses the browser installed into the default cache, ahead of one installed on the machine. A fresh download prints the path of the browser executable, which is the value to hand to `launch.executablePath` or `MOTUS_EXECUTABLE_PATH` to name it explicitly, and which a download made with `--path` needs. When that version is already in the cache, the command prints its directory instead; the executable's path is in the `.installed.chromium` file in the cache directory (`~/.motus/browsers` by default). See [Browser Lifecycle](../architecture/browser-lifecycle.md).
 
 ---
 

@@ -1,12 +1,12 @@
 # Accessibility Testing
 
-Motus includes a first-class accessibility auditing system that checks pages against a built-in set of WCAG 2.1 AA rules without injecting any JavaScript into the page under test. Audits can run automatically as a lifecycle hook after navigation and user actions, on demand inside individual tests via `ToPassAccessibilityAuditAsync`, or as a combination of both. Violations are surfaced through assertions, the reporter pipeline, and optionally through the CLI `--a11y` flag.
+Motus includes a first-class accessibility auditing system that checks pages against a built-in set of WCAG 2.1 AA rules without injecting an audit library into the page under test. Audits can run automatically as a lifecycle hook after navigation and user actions, on demand inside individual tests via `ToPassAccessibilityAuditAsync`, or as a combination of both. Violations are surfaced through assertions, the reporter pipeline, and optionally through the CLI `--a11y` flag.
 
 ---
 
 ## Overview
 
-Motus performs accessibility audits using the Chrome DevTools Protocol `Accessibility.getFullAXTree` call. The full accessibility tree is fetched over CDP and walked in-process; no audit scripts are injected into the page. This approach avoids interference with the application under test and works correctly with pages that use Content Security Policy headers that would block injected scripts.
+Motus performs accessibility audits using the Chrome DevTools Protocol `Accessibility.getFullAXTree` call. The full accessibility tree is fetched over CDP and walked in-process; no audit library is injected into the page. The only script an audit runs in the page is two short `Runtime.evaluate` reads, one for duplicate `id` values and one for the document's `lang`, and colors for the contrast rule come from CDP `CSS.getComputedStyleForNode`. This approach avoids interference with the application under test and works correctly with pages that use Content Security Policy headers that would block injected scripts.
 
 Each node in the tree is passed to every registered `IAccessibilityRule`. Rules return an `AccessibilityViolation` record when the node fails, or `null` when the rule does not apply to that node. Violations carry a severity of `Error` or `Warning`. Rules that check page-level properties (such as the presence of a `<main>` landmark or duplicate `id` attributes) fire once by checking whether they are evaluating the first node in the tree.
 
@@ -323,12 +323,12 @@ All four built-in reporters implement both `IReporter` and `IAccessibilityReport
 
 ### Console reporter
 
-Violations appear inline below the test result line, color-coded by severity. `Error` violations are printed in red; `Warning` violations are printed in yellow.
+Violations appear inline just above the test's result line, since they are dispatched before it is written, color-coded by severity. `Error` violations are printed in red; `Warning` violations are printed in yellow.
 
 ```
-  [FAIL] HomePage_MeetsAccessibilityStandards (312ms)
          [A11Y Error] a11y-alt-text: Image has no accessible name. Add alt text or aria-label.
-         [A11Y Warning] a11y-missing-landmark: Page has no main landmark.
+         [A11Y Warning] a11y-missing-landmark: Page has no main landmark. Add a <main> element or role="main" for screen reader navigation.
+  [FAIL] HomePage_MeetsAccessibilityStandards (312ms)
 ```
 
 ### HTML reporter
@@ -383,8 +383,9 @@ public sealed class AccessibilityAuditFileReporter : IReporter, IAccessibilityRe
 The following class demonstrates page-level audits, rule skipping, warnings-only mode, element-level assertions, and `.Not` negation in a single self-contained test file.
 
 ```csharp
-using Motus;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Motus.Assertions;
+using Motus.Testing.MSTest;
 
 [TestClass]
 public class HomePageAccessibilityTests : MotusTestBase

@@ -134,7 +134,7 @@ The recorder and the page object emitter write a generated text selector as `Loc
 
 `CssSelectorStrategy` delegates entirely to the browser's native CSS engine. When `pierceShadow` is true, an inline `queryShadow` JavaScript function calls `querySelectorAll('*')` on every element in the tree, then recurses into any `shadowRoot`. When `pierceShadow` is false, it calls `document.querySelectorAll` directly.
 
-`GenerateSelector` evaluates an inline JavaScript function that builds a selector from the element upward. It prefers `#id` selectors, then tag with class names (for example, `div.container.active`), and falls back to `:nth-of-type` sibling disambiguation. The result is prefixed with `css=`.
+`GenerateSelector` evaluates an inline JavaScript function that builds a selector from the element upward. An element with an `id` gets `#id` on its own, with no prefix. Otherwise each element on the way up is written as its tag with its class names (for example, `div.container.active`), or, without classes, as its tag with `:nth-of-type` when it has siblings of the same tag; the walk stops at the first ancestor with an `id`, written as `#id`, or at `document.body`. That result is prefixed with `css=`.
 
 ### XPath Strategy
 
@@ -184,7 +184,7 @@ Behavior:
 - A linked `CancellationTokenSource` is created from the caller's token and cancelled after the timeout via `CancelAfter`.
 - On each iteration, if the condition delegate returns `(passed: true, actual)`, the assertion returns successfully.
 - **Transient error handling**: the following exception types are caught and retried rather than propagated: `InvalidOperationException` (evaluation failures), `MotusProtocolException` (CDP command errors such as stale context), `MotusTargetClosedException` (target navigated away), and `TimeoutException` (inner operation timeouts). `OperationCanceledException` is not caught here and rethrows to the outer handler.
-- When the timeout elapses, `OperationCanceledException` is caught and rethrown as `MotusAssertionException` with full diagnostic context.
+- When the timeout elapses, `OperationCanceledException` is caught and rethrown as `MotusAssertionException` with full diagnostic context. The one exception is a poll that never evaluated the condition because the browser was lost: the error that reported the loss propagates instead, so `BrowserFailure.IsBrowserLost` can recognize it.
 
 ### Element absence
 
@@ -248,8 +248,13 @@ All methods accept an optional `AssertionOptions? options` parameter and return 
 | `ToHaveUrlAsync(string)` | Current page URL equals the string, or matches it as a glob over the whole URL when it contains `*` (via `Page.UrlMatchesWhole`, the same matcher `WaitForURLAsync` uses). A string without a scheme is resolved against the context's `BaseURL` first when one is set. There is no substring match. |
 | `ToHaveTitleAsync(string)` | `document.title` equals expected (via `TitleAsync`) |
 | `ToPassAccessibilityAuditAsync(Action<AccessibilityAssertionOptions>?, AssertionOptions?)` | No accessibility violations; see below |
+| `ToMeetPerformanceBudgetAsync(AssertionOptions?)` | Every metric in the active performance budget is within its threshold |
+| `ToHaveLcpBelowAsync`, `ToHaveFcpBelowAsync`, `ToHaveTtfbBelowAsync`, `ToHaveInpBelowAsync` (`double thresholdMs, AssertionOptions?`) | The metric was collected and is at or below the threshold in milliseconds |
+| `ToHaveClsBelowAsync(double threshold, AssertionOptions?)` | Cumulative Layout Shift was collected and is at or below the threshold |
 
-`ToPassAccessibilityAuditAsync` first checks `_page.LastAccessibilityAudit`. If no cached result exists (no audit hook has run), it runs an on-demand audit by calling `_page.RunAccessibilityAuditAsync` with the currently registered rules filtered by `SkippedRules`. Violations are then filtered by `SkippedRules` and by `IncludeWarnings` on `AccessibilityAssertionOptions`. When `IncludeWarnings` is false (the default), only `AccessibilityViolationSeverity.Error` violations are considered. This assertion does not use the retry loop; it evaluates once and throws immediately on failure.
+The performance assertions use the retry loop, refreshing the page's metrics on each poll; see [Performance Testing](../guides/performance-testing.md).
+
+`ToPassAccessibilityAuditAsync` first checks `_page.LastAccessibilityAudit`. If no cached result exists (no audit hook has run), it runs an on-demand audit by calling `_page.RunAccessibilityAuditAsync` with the currently registered rules filtered by `SkippedRules`. Violations are then filtered by `SkippedRules` and by `IncludeWarnings` on `AccessibilityAssertionOptions`. When `IncludeWarnings` is true (the default), `Error` and `Warning` violations are considered; when it is false, only `AccessibilityViolationSeverity.Error` violations are. This assertion does not use the retry loop; it evaluates once and throws immediately on failure.
 
 `PageAssertions.Not` inverts the check: `Not.ToPassAccessibilityAuditAsync` asserts that at least one violation exists.
 
@@ -272,6 +277,57 @@ When an assertion fails (either after timeout or immediately for response assert
 - `pageUrl` - the current page URL at the time of failure, or the response URL for response assertions
 - `assertionTimeout` - the `TimeSpan` of the configured timeout; `TimeSpan.Zero` for immediately-evaluated assertions
 - `message` - a human-readable summary including all of the above, unless overridden by `AssertionOptions.Message`
+
+### Action timeouts
+
+A locator action does not use the assertion retry loop. Before it acts, it waits for its element in passes: each pass resolves the locator and then runs the checks that action needs, in a fixed order. A check that fails ends the pass, and the next pass starts from resolution after 100 ms, so an element that changes while the action waits is found again rather than acted on stale.
+
+| Check, as reported in `FailedCheckName` | Fails when | `ElementState` |
+|---|---|---|
+| `resolve` | The locator matches nothing yet | `null` |
+| `visible` | The element has `display: none`, `visibility: hidden`, an opacity of 0, or zero width or height | `element was found but is not visible (display:none, visibility:hidden, zero size, or opacity:0)` |
+| `enabled` | The element is `disabled` or has `aria-disabled="true"` | `element was found but is disabled` |
+| `editable` | The element is not `contenteditable`, not `role="textbox"`, and not an `input` or `textarea` that is enabled and not read-only | `element was found but is not editable` |
+| `scrollIntoView` | The element was scrolled toward the viewport and its center is still outside it | `element was scrolled toward the viewport but its center is still outside it` |
+| `stable` | The element's box moved by 2 px or more, summed across x, y, width and height, between two measurements 50 ms apart | `element was located but kept drifting (last measured drift: {drift}px across x/y/width/height over 50ms)`, with the drift to one decimal place |
+| `receivesEvents` | The topmost element at the element's center point is neither the element, inside it, inside its parent, nor transparent to pointer events | `element was found but is covered at its center point by <{tag}> which intercepts pointer events`, where the tag carries the covering element's `#id` or up to two of its classes |
+
+Which checks run depends on the action:
+
+| Action | Checks after `resolve` |
+|---|---|
+| `ClickAsync`, `DblClickAsync`, `TapAsync`, and the click that `CheckAsync`, `UncheckAsync` and `SetCheckedAsync` make | `visible`, `enabled`, `scrollIntoView`, `stable`, `receivesEvents` |
+| `HoverAsync` | `visible`, `scrollIntoView`, `stable`, `receivesEvents` |
+| `FillAsync`, `ClearAsync`, `TypeAsync` | `visible`, `enabled`, `editable` |
+| `PressAsync`, `SelectOptionAsync`, `SetInputFilesAsync` | `visible`, `enabled` |
+| `ScreenshotAsync` | `visible` |
+| `FocusAsync`, `ScrollIntoViewIfNeededAsync` | none |
+
+`CheckAsync`, `UncheckAsync` and `SetCheckedAsync` first wait for `visible` and `enabled`, read the current state, and run the pointer checks only when a click is needed.
+
+An action that runs out of time throws `ActionTimeoutException`, a `MotusTimeoutException`. Its members are:
+
+- `TimeoutDuration` - the timeout the action ran with: the one passed to the call (for `TypeAsync` and `PressAsync`, the `Timeout` in `KeyboardTypeOptions` or `KeyboardPressOptions`), else the locator's `LocatorOptions.Timeout`, else `locator.timeout` from the configuration, else 30 seconds.
+- `FailedCheckName` - the check the element kept failing. A check that failed stays the answer until a later pass gets past it, so a button that is found, visible and disabled reports `enabled` whatever instant the time ran out. When no check has failed that a later pass has not got past, it names the check in flight.
+- `ElementState` - what the failed check found, as in the table above, or `null` when nothing failed or the failure was `resolve`.
+- `Selector` - the selector the locator started from.
+- `PageUrl` - the page's URL when the action gave up.
+
+The message has this shape:
+
+```
+Actionability check '{FailedCheckName}' timed out after {milliseconds}ms for selector '{selector}'.
+```
+
+For a chained locator, the end names the whole chain instead, as in `... for Locator(".row").Nth(1).Locator("button").` When `ElementState` is set, it follows the message after a space, for example:
+
+```
+Actionability check 'enabled' timed out after 750ms for selector '#b'. element was found but is disabled
+```
+
+An action whose page closes while it waits does not time out. It throws `MotusTargetClosedException` with `TargetType` `"page"` and the page's target id, and the message `The page was closed while waiting for selector '{selector}' to be actionable.`, naming the chain in place of the selector for a chained locator.
+
+`ILocator.WaitForAsync` is not an action and runs none of these checks. When it runs out of time it throws `WaitTimeoutException`, whose `Condition` is the state it waited for, whose `TimeoutDuration` is its timeout, and whose message reads `WaitForAsync('{state}') timed out for selector '{selector}'.`, naming the chain in place of the selector for a chained locator.
 
 ---
 

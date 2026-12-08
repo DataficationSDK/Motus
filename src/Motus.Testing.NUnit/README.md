@@ -12,6 +12,8 @@ Provides `MotusTestBase`, a base class that launches a browser per fixture insta
 dotnet add package Motus.Testing.NUnit
 ```
 
+The package is built for NUnit 4 and depends on NUnit 4.3.2 or later.
+
 ## Quick Start
 
 ```csharp
