@@ -60,6 +60,26 @@ public class FlakeHistoryReporterTests
     }
 
     [TestMethod]
+    public async Task SkippedTest_IsRecordedAsNeitherAPassNorAFailure()
+    {
+        var reporter = new FlakeHistoryReporter(_outputPath);
+
+        await reporter.OnTestEndAsync(new TestInfo("Ns.Mixed", "Suite"),
+            new TestResult("Ns.Mixed", false, 10, "boom"));
+        await reporter.OnTestEndAsync(new TestInfo("Ns.Mixed", "Suite"),
+            new TestResult("Ns.Mixed", false, 10) { Skipped = true, SkipReason = "not on this platform" });
+        await reporter.OnTestEndAsync(new TestInfo("Ns.Skips", "Suite"),
+            new TestResult("Ns.Skips", false, 10) { Skipped = true, SkipReason = "not on this platform" });
+        await reporter.OnTestRunEndAsync(new TestRunSummary("Suite", 0, 1, 2, 30));
+
+        var history = ReadHistory(_outputPath);
+
+        Assert.AreEqual(1, history["Ns.Mixed"].Runs, "the skip is not a run");
+        Assert.AreEqual(1, history["Ns.Mixed"].Failures);
+        Assert.IsFalse(history.ContainsKey("Ns.Skips"), "a test that only skipped has no history");
+    }
+
+    [TestMethod]
     public async Task AccumulatesAcrossRuns()
     {
         // Run 1: the test fails.

@@ -226,9 +226,8 @@ internal sealed class NUnitSharedFixture(Type testClass, Action<string> log) : S
             }
             catch (Exception ex)
             {
-                // NUnit fails every test of the fixture with it.
-                var inner = TestCaseInvoker.Unwrap(ex);
-                _failure = new TestClassSetupException($"OneTimeSetUp failed: {inner.Message}", inner);
+                // NUnit fails, or skips, every test of the fixture with it.
+                _failure = TestClassSetupException.ForOneTimeSetUp(TestCaseInvoker.Unwrap(ex));
             }
         }
 
@@ -523,4 +522,12 @@ internal class ConsoleTestOutput : DispatchProxy
 internal sealed class TestClassSetupException(string message, Exception inner) : Exception(message, inner)
 {
     public override string? StackTrace => InnerException?.StackTrace;
+
+    /// <summary>
+    /// An NUnit <c>[OneTimeSetUp]</c> that threw, which fails each test of the fixture, or that
+    /// called <c>Assert.Ignore</c> or <c>Assert.Inconclusive</c>, which skips each one, worded as
+    /// NUnit words a skip.
+    /// </summary>
+    public static TestClassSetupException ForOneTimeSetUp(Exception inner)
+        => new(FrameworkOutcomes.IsSkip(inner) ? $"OneTimeSetUp: {inner.Message}" : $"OneTimeSetUp failed: {inner.Message}", inner);
 }

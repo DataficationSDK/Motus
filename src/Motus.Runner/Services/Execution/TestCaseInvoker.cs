@@ -6,10 +6,30 @@ namespace Motus.Runner.Services.Execution;
 /// <summary>
 /// The outcome of one test case run by <see cref="TestCaseInvoker"/>.
 /// </summary>
-/// <param name="Failure">The exception that failed the test, or null when it passed.</param>
+/// <param name="Failure">The exception that failed the test, or null when it passed or was skipped.</param>
 /// <param name="Duration">The time from creating the test instance to the end of the test method,
 /// not counting cleanup.</param>
-internal sealed record TestCaseRunResult(Exception? Failure, TimeSpan Duration);
+internal sealed record TestCaseRunResult(Exception? Failure, TimeSpan Duration)
+{
+    /// <summary>
+    /// True when the test skipped itself while it ran, through <c>Assert.Inconclusive</c>,
+    /// <c>Assert.Ignore</c> or an assumption that did not hold, and its cleanup did not then fail it.
+    /// </summary>
+    public bool Skipped { get; init; }
+
+    /// <summary>The reason a skipped test gave.</summary>
+    public string? SkipReason { get; init; }
+}
+
+/// <summary>
+/// A test that failed in its cleanup, alone or on top of its own failure, with the messages of both
+/// so that neither is lost. The first underlying exception is the inner one, which is what a lost
+/// browser is recognized by.
+/// </summary>
+internal sealed class TestCleanupException(string message, string? stackTrace, Exception inner) : Exception(message, inner)
+{
+    public override string? StackTrace => stackTrace;
+}
 
 /// <summary>
 /// Runs one test case by reflection the way its framework would: creates the instance, gives an
@@ -27,23 +47,24 @@ internal static class TestCaseInvoker
     /// <param name="displayName">The test case's name, reported as MSTest's <c>TestDisplayName</c>.</param>
     /// <param name="beforeInstance">Runs first, inside the test, so a failure fails the test. Used for
     /// <c>[ClassInitialize]</c>.</param>
-    /// <param name="onCleanupFailure">Told about each cleanup method or <c>Dispose</c> that throws.
-    /// Cleanup failures do not fail the test.</param>
     /// <param name="cancellationToken">Cancels the token MSTest tests read from their <c>TestContext</c>.</param>
     /// <param name="createInstance">Builds or hands over the test instance, for a class whose framework
     /// does not build it with a parameterless constructor or a <c>TestContext</c>: an NUnit fixture
     /// whose tests share one instance, or an xUnit class that takes its fixtures. A failure fails the test.</param>
     /// <param name="disposeInstance">False when the instance outlives the test, as a shared NUnit
     /// fixture does, so that the test does not dispose it.</param>
-    /// <param name="onOutcome">Told how the test ended, null when it passed, before its cleanup
-    /// methods run, so that a framework's context can show the outcome to them.</param>
+    /// <param name="onOutcome">Told the exception the test ended with, null when it ended without one,
+    /// before its cleanup methods run, so that a framework's context can show the outcome to them.</param>
+    /// <remarks>
+    /// A test fails when its cleanup methods or its <c>Dispose</c> throw, as it does under MSTest,
+    /// NUnit and xUnit, and each cleanup method still runs after an earlier one throws.
+    /// </remarks>
     public static async Task<TestCaseRunResult> RunAsync(
         Type testClass,
         MethodInfo testMethod,
         object?[]? arguments,
         string? displayName,
         Func<Task>? beforeInstance = null,
-        Action<Exception>? onCleanupFailure = null,
         CancellationToken cancellationToken = default,
         Func<Task<object>>? createInstance = null,
         bool disposeInstance = true,
@@ -56,7 +77,8 @@ internal static class TestCaseInvoker
         object? instance = null;
         object? context = null;
         Type? contextType = null;
-        Exception? failure = null;
+        Exception? ended = null;
+        var cleanupFailures = new List<(Exception Exception, string Message)>();
 
         // Publish the test method name so MotusTestBase can resolve per-method attributes
         // (e.g. [PerformanceBudget]) and name failure artifacts without a TestContext
@@ -90,26 +112,26 @@ internal static class TestCaseInvoker
         }
         catch (Exception ex)
         {
-            failure = Unwrap(ex);
-            testCase.Outcome = failure.GetType().Name == "AssertInconclusiveException"
-                ? TestCaseOutcome.Inconclusive
+            ended = Unwrap(ex);
+            testCase.Outcome = FrameworkOutcomes.IsPass(ended) ? TestCaseOutcome.Passed
+                : FrameworkOutcomes.IsSkip(ended) ? TestCaseOutcome.Inconclusive
                 : TestCaseOutcome.Failed;
             if (context is not null)
-                MSTestContextFactory.SetException(context, failure);
+                MSTestContextFactory.SetException(context, ended);
         }
         finally
         {
             sw.Stop();
 
-            onOutcome?.Invoke(failure);
+            onOutcome?.Invoke(ended);
 
             if (instance is not null)
             {
                 // [TestCleanup] / NUnit [TearDown], derived class first so that a derived cleanup
                 // still has what the base class set up. Each one runs even if an earlier one threw,
                 // so a base class that releases a browser context always gets to.
-                await RunCleanupHooksAsync(instance, testClass, "TestCleanupAttribute", onCleanupFailure);
-                await RunCleanupHooksAsync(instance, testClass, "TearDownAttribute", onCleanupFailure);
+                await RunCleanupHooksAsync(instance, testClass, "TestCleanupAttribute", cleanupFailures);
+                await RunCleanupHooksAsync(instance, testClass, "TearDownAttribute", cleanupFailures);
 
                 try
                 {
@@ -118,7 +140,8 @@ internal static class TestCaseInvoker
                 }
                 catch (Exception ex)
                 {
-                    onCleanupFailure?.Invoke(Unwrap(ex));
+                    var inner = Unwrap(ex);
+                    cleanupFailures.Add((inner, DescribeDisposeFailure(testClass, inner)));
                 }
             }
 
@@ -127,8 +150,61 @@ internal static class TestCaseInvoker
             MotusInterop.ClearTestMethodName();
         }
 
-        return new TestCaseRunResult(failure, sw.Elapsed);
+        return Conclude(ended, cleanupFailures, sw.Elapsed);
     }
+
+    /// <summary>
+    /// Sorts what the test ended with by what its framework means by it, then fails the test if a
+    /// cleanup method threw: a passed or skipped test with the cleanup's failure, a failed one with
+    /// its own failure followed by the cleanup's.
+    /// </summary>
+    private static TestCaseRunResult Conclude(Exception? ended, List<(Exception Exception, string Message)> cleanupFailures, TimeSpan duration)
+    {
+        var passed = ended is null || FrameworkOutcomes.IsPass(ended);
+        var skipped = !passed && FrameworkOutcomes.IsSkip(ended!);
+        var skipReason = skipped ? ended!.Message.Trim() : null;
+
+        if (cleanupFailures.Count == 0)
+        {
+            return passed ? new TestCaseRunResult(null, duration)
+                : skipped ? new TestCaseRunResult(null, duration) { Skipped = true, SkipReason = skipReason }
+                : new TestCaseRunResult(ended, duration);
+        }
+
+        var failed = !passed && !skipped;
+        var messages = new List<string>();
+        if (failed)
+            messages.Add(ended!.Message);
+        else if (skipped)
+            messages.Add(skipReason!);
+        messages.AddRange(cleanupFailures.Select(f => f.Message));
+
+        var stackTraces = new List<string?>();
+        if (failed)
+            stackTraces.Add(ended!.StackTrace);
+        stackTraces.AddRange(cleanupFailures.Select(f => f.Exception.StackTrace));
+        var stackTrace = string.Join(Environment.NewLine, stackTraces.Where(s => !string.IsNullOrEmpty(s)));
+
+        var cause = failed ? ended! : cleanupFailures[0].Exception;
+        return new TestCaseRunResult(
+            new TestCleanupException(string.Join(Environment.NewLine, messages), stackTrace.Length > 0 ? stackTrace : null, cause),
+            duration);
+    }
+
+    /// <summary>What a failing cleanup method is reported as, worded as its framework words it.</summary>
+    private static string DescribeCleanupFailure(MethodInfo method, string attributeName, Exception exception)
+        => attributeName == "TearDownAttribute"
+            ? $"TearDown : {FrameworkOutcomes.Describe(exception, " : ")}"
+            : $"TestCleanup method {method.DeclaringType?.FullName}.{method.Name} threw exception. {FrameworkOutcomes.Describe(exception, ": ")}.";
+
+    /// <summary>What a failing <c>Dispose</c> of the test instance is reported as, worded as its framework words it.</summary>
+    private static string DescribeDisposeFailure(Type testClass, Exception exception)
+        => TestCaseDiscovery.KindOf(testClass) switch
+        {
+            TestClassKind.NUnit => $"TearDown : {FrameworkOutcomes.Describe(exception, " : ")}",
+            TestClassKind.Xunit => $"Test class {testClass.FullName} threw exception while it was disposed. {FrameworkOutcomes.Describe(exception, ": ")}",
+            _ => $"Error calling Test Cleanup method for test class {testClass.FullName}: {FrameworkOutcomes.Describe(exception, ": ")}",
+        };
 
     /// <summary>
     /// Runs a static lifecycle method such as <c>[AssemblyInitialize]</c> or <c>[ClassInitialize]</c>,
@@ -301,7 +377,7 @@ internal static class TestCaseInvoker
             await InvokeAsync(method, instance, null);
     }
 
-    private static async Task RunCleanupHooksAsync(object instance, Type testClass, string attributeName, Action<Exception>? onFailure)
+    private static async Task RunCleanupHooksAsync(object instance, Type testClass, string attributeName, List<(Exception Exception, string Message)> failures)
     {
         foreach (var method in GetInstanceHooks(testClass, attributeName, baseFirst: false))
         {
@@ -311,7 +387,8 @@ internal static class TestCaseInvoker
             }
             catch (Exception ex)
             {
-                onFailure?.Invoke(Unwrap(ex));
+                var inner = Unwrap(ex);
+                failures.Add((inner, DescribeCleanupFailure(method, attributeName, inner)));
             }
         }
     }

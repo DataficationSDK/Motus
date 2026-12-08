@@ -93,8 +93,9 @@ public static class ShardMerger
             perFileCoords.Add(parsed.Coords);
         }
 
+        // A test that skipped itself is among the cases and already in each file's skipped count.
         var passed = cases.Count(c => c.Result.Passed && !c.Result.Quarantined);
-        var failed = cases.Count(c => !c.Result.Passed && !c.Result.Quarantined);
+        var failed = cases.Count(c => !c.Result.Passed && !c.Result.Skipped && !c.Result.Quarantined);
         var quarantined = cases.Count(c => c.Result.Quarantined);
         var flaky = cases.Count(c => c.Result.Flaky && !c.Result.Quarantined);
         var totalDurationMs = cases.Sum(c => c.Result.DurationMs);
@@ -218,12 +219,19 @@ public static class ShardMerger
                 var primaryFailure = tc.Elements("failure")
                     .FirstOrDefault(f => (string?)f.Attribute("type") != "accessibility");
                 var flakyFailure = tc.Element("flakyFailure");
+                var skippedElement = tc.Element("skipped");
 
-                bool passed = true, flaky = false, quarantined = false;
-                string? error = null, stack = null;
+                bool passed = true, flaky = false, quarantined = false, skippedCase = false;
+                string? error = null, stack = null, skipReason = null;
                 var attempts = 1;
 
-                if (quarantineNote is not null)
+                if (skippedElement is not null)
+                {
+                    passed = false;
+                    skippedCase = true;
+                    skipReason = (string?)skippedElement.Attribute("message");
+                }
+                else if (quarantineNote is not null)
                 {
                     quarantined = true;
                     passed = quarantineNote.Value.Contains("(passed", StringComparison.Ordinal);
@@ -245,7 +253,11 @@ public static class ShardMerger
                 cases.Add((
                     new TestInfo(name, classname),
                     new Abstractions.TestResult(name, passed, durationMs, error, stack,
-                        Flaky: flaky, Quarantined: quarantined, Attempts: attempts)));
+                        Flaky: flaky, Quarantined: quarantined, Attempts: attempts)
+                    {
+                        Skipped = skippedCase,
+                        SkipReason = skipReason,
+                    }));
             }
         }
 
@@ -293,18 +305,26 @@ public static class ShardMerger
                 var outcome = (string?)utr.Attribute("outcome") ?? "Passed";
                 var durationMs = ParseTrxDuration((string?)utr.Attribute("duration"));
 
-                var quarantined = outcome == "Inconclusive" || quarantineNames.Contains(name);
+                var skippedCase = outcome == "NotExecuted";
+                var quarantined = !skippedCase && (outcome == "Inconclusive" || quarantineNames.Contains(name));
                 // A quarantined test reports as Inconclusive, so its underlying pass/fail is not
                 // preserved; treat it as passed for replay since quarantined never gates anyway.
                 var passed = quarantined || outcome == "Passed";
                 var flaky = !quarantined && flakyNames.Contains(name);
 
-                string? error = null, stack = null;
+                string? error = null, stack = null, skipReason = null;
                 if (!passed)
                 {
                     var errorInfo = utr.Element(TrxNs + "Output")?.Element(TrxNs + "ErrorInfo");
-                    error = errorInfo?.Element(TrxNs + "Message")?.Value;
-                    stack = errorInfo?.Element(TrxNs + "StackTrace")?.Value;
+                    if (skippedCase)
+                    {
+                        skipReason = errorInfo?.Element(TrxNs + "Message")?.Value;
+                    }
+                    else
+                    {
+                        error = errorInfo?.Element(TrxNs + "Message")?.Value;
+                        stack = errorInfo?.Element(TrxNs + "StackTrace")?.Value;
+                    }
                 }
 
                 var lastDot = name.LastIndexOf('.');
@@ -313,7 +333,11 @@ public static class ShardMerger
                 cases.Add((
                     new TestInfo(name, classname),
                     new Abstractions.TestResult(name, passed, durationMs, error, stack,
-                        Flaky: flaky, Quarantined: quarantined, Attempts: flaky ? 2 : 1)));
+                        Flaky: flaky, Quarantined: quarantined, Attempts: flaky ? 2 : 1)
+                    {
+                        Skipped = skippedCase,
+                        SkipReason = skipReason,
+                    }));
             }
         }
 

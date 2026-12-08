@@ -80,6 +80,34 @@ public class TrxReporterTests
     }
 
     [TestMethod]
+    public async Task SkippedTest_IsNotExecuted_WithItsReason_AndTheCountersAgree()
+    {
+        var reporter = new TrxReporter(_outputPath);
+
+        await reporter.OnTestEndAsync(
+            new TestInfo("Ns.Skips", "S"),
+            new TestResult("Ns.Skips", false, 5) { Skipped = true, SkipReason = "not on this platform" });
+        await reporter.OnTestEndAsync(
+            new TestInfo("Ns.Passes", "S"),
+            new TestResult("Ns.Passes", true, 5));
+        await reporter.OnTestRunEndAsync(new TestRunSummary("S", 1, 0, 1, 10));
+
+        var doc = XDocument.Load(_outputPath);
+        var result = doc.Descendants(TrxNs + "UnitTestResult").Single(r => r.Attribute("testName")!.Value == "Ns.Skips");
+        Assert.AreEqual("NotExecuted", result.Attribute("outcome")!.Value);
+        Assert.AreEqual("not on this platform", result.Descendants(TrxNs + "Message").Single().Value);
+        Assert.IsFalse(result.Descendants(TrxNs + "StackTrace").Any());
+
+        var counters = doc.Descendants(TrxNs + "Counters").Single();
+        Assert.AreEqual("2", counters.Attribute("total")!.Value);
+        Assert.AreEqual("1", counters.Attribute("executed")!.Value);
+        Assert.AreEqual("1", counters.Attribute("passed")!.Value);
+        Assert.AreEqual("0", counters.Attribute("failed")!.Value);
+        Assert.AreEqual("1", counters.Attribute("notExecuted")!.Value);
+        Assert.AreEqual("Completed", doc.Descendants(TrxNs + "ResultSummary").Single().Attribute("outcome")!.Value);
+    }
+
+    [TestMethod]
     public async Task DurationFormattedCorrectly()
     {
         var reporter = new TrxReporter(_outputPath);

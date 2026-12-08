@@ -6,7 +6,7 @@ namespace Motus.Cli.Services;
 
 /// <summary>
 /// One test's accumulated history across runs. <see cref="Runs"/> counts every recorded
-/// execution; <see cref="Failures"/> counts runs that ended failed; <see cref="FlakyPasses"/>
+/// execution that passed or failed, leaving out runs the test skipped; <see cref="Failures"/> counts runs that ended failed; <see cref="FlakyPasses"/>
 /// counts runs that passed only after a retry. A flake rate can be derived as
 /// (Failures + FlakyPasses) / Runs.
 /// </summary>
@@ -34,6 +34,10 @@ public sealed class FlakeHistoryReporter(string outputPath) : IReporter
 
     public Task OnTestEndAsync(TestInfo test, Abstractions.TestResult result)
     {
+        // A test that skipped itself neither passed nor failed, so it says nothing about how flaky it is.
+        if (result.Skipped)
+            return Task.CompletedTask;
+
         lock (_lock)
         {
             _thisRun.TryGetValue(result.TestName, out var acc);

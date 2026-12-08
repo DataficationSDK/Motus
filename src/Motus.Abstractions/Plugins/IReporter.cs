@@ -18,7 +18,8 @@ public interface IReporter
     Task OnTestStartAsync(TestInfo test);
 
     /// <summary>
-    /// Called after each test completes with pass/fail status, duration, error details, and attachments.
+    /// Called after each test completes with its outcome (passed, failed or skipped), duration, error
+    /// details, and attachments.
     /// </summary>
     /// <param name="test">Metadata for the test that just ended.</param>
     /// <param name="result">The outcome including duration, errors, and attachments.</param>

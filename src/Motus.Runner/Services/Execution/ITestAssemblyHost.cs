@@ -81,6 +81,14 @@ internal sealed record TestCaseReport(
     /// </summary>
     public JsonElement? AccessibilityEnforcement { get; init; }
 
+    /// <summary>
+    /// True when the test skipped itself while it ran, through <c>Assert.Inconclusive</c>,
+    /// <c>Assert.Ignore</c> or an assumption that did not hold. <see cref="Passed"/> is false and
+    /// <see cref="ErrorMessage"/> holds the reason, so that a runner that predates this member still
+    /// shows why the test did not pass. False when absent, as from a test host that predates it.
+    /// </summary>
+    public bool Skipped { get; init; }
+
     /// <summary>A failed run that never reached the test.</summary>
     public static TestCaseReport NotRun(string fullName, string message)
         => new(fullName, false, 0, message, null);

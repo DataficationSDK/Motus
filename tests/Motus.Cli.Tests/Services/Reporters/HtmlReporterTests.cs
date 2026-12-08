@@ -23,6 +23,24 @@ public class HtmlReporterTests
     }
 
     [TestMethod]
+    public async Task SkippedTest_HasASkipBadge_AndItsReason()
+    {
+        var reporter = new HtmlReporter(_outputPath);
+
+        await reporter.OnTestEndAsync(
+            new TestInfo("Ns.Skips", "S"),
+            new TestResult("Ns.Skips", false, 5) { Skipped = true, SkipReason = "not on <this> platform" });
+        await reporter.OnTestRunEndAsync(new TestRunSummary("S", 0, 0, 1, 5));
+
+        var html = await File.ReadAllTextAsync(_outputPath);
+        StringAssert.Contains(html, "<span class=\"badge skip\">SKIP</span><span class=\"test-name\">Ns.Skips</span>");
+        StringAssert.Contains(html, "<p class=\"skip-reason\">not on &lt;this&gt; platform</p>");
+        StringAssert.Contains(html, "1 Skipped");
+        Assert.IsFalse(html.Contains("badge fail"), "a skipped test is not shown as failed");
+        Assert.IsFalse(html.Contains("class=\"error-msg\""), "a skipped test has no error message");
+    }
+
+    [TestMethod]
     public async Task GeneratesSelfContainedHtml()
     {
         var reporter = new HtmlReporter(_outputPath);

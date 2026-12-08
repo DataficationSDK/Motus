@@ -43,6 +43,8 @@ public class TestExecutionServiceTests
 
         public void Fails() => throw new InvalidOperationException("intentional failure");
 
+        public void IsInconclusive() => Assert.Inconclusive("not on this platform");
+
         public void SignsIn(string role) => Log.Add($"signs in as {role}");
     }
 
@@ -76,6 +78,51 @@ public class TestExecutionServiceTests
         CollectionAssert.AreEqual(
             new[] { "base init", "derived cleanup", "base cleanup saveTrace=False" },
             BrowserTestBase.Log);
+    }
+
+    /// <summary>
+    /// A test that skips itself while it runs shows as skipped with its reason, and reaches the
+    /// reporters as a skip. It used to show as failed.
+    /// </summary>
+    [TestMethod]
+    public async Task InconclusiveTest_IsShownSkipped_WithItsReason()
+    {
+        var reporter = new RecordingReporter();
+        var reporters = new ReporterCollection();
+        reporters.Add(reporter);
+        var states = new List<TestNodeState>();
+
+        await CreateService().ExecuteAsync([MakeTest(nameof(SignInFixture.IsInconclusive))], s => { lock (states) states.Add(s); }, CancellationToken.None, reporters);
+
+        var state = states.Last();
+        Assert.AreEqual(TestStatus.Skipped, state.Status, state.ErrorMessage);
+        Assert.AreEqual("Assert.Inconclusive failed. not on this platform", state.ErrorMessage);
+        var result = reporter.Results.Single();
+        Assert.IsTrue(result.Skipped);
+        Assert.IsFalse(result.Passed);
+        Assert.AreEqual("Assert.Inconclusive failed. not on this platform", result.SkipReason);
+        Assert.IsNull(result.ErrorMessage);
+        Assert.AreEqual((0, 0, 1), (reporter.Summary!.Passed, reporter.Summary.Failed, reporter.Summary.Skipped));
+    }
+
+    private sealed class RecordingReporter : global::Motus.Abstractions.IReporter
+    {
+        public List<global::Motus.Abstractions.TestResult> Results { get; } = [];
+        public global::Motus.Abstractions.TestRunSummary? Summary { get; private set; }
+        public Task OnTestRunStartAsync(global::Motus.Abstractions.TestSuiteInfo suite) => Task.CompletedTask;
+        public Task OnTestStartAsync(global::Motus.Abstractions.TestInfo test) => Task.CompletedTask;
+
+        public Task OnTestEndAsync(global::Motus.Abstractions.TestInfo test, global::Motus.Abstractions.TestResult result)
+        {
+            Results.Add(result);
+            return Task.CompletedTask;
+        }
+
+        public Task OnTestRunEndAsync(global::Motus.Abstractions.TestRunSummary summary)
+        {
+            Summary = summary;
+            return Task.CompletedTask;
+        }
     }
 
     [TestMethod]

@@ -93,7 +93,7 @@ The file accumulates per-test counters across runs, merging with whatever is alr
 }
 ```
 
-`runs` counts every recorded execution, `failures` counts runs that ended failed, and `flakyPasses` counts runs that passed only after a retry. A flake rate is `(failures + flakyPasses) / runs`, which is the number worth sorting by when deciding what to fix first.
+`runs` counts every recorded execution that passed or failed, leaving out runs in which the test skipped itself, `failures` counts runs that ended failed, and `flakyPasses` counts runs that passed only after a retry. A flake rate is `(failures + flakyPasses) / runs`, which is the number worth sorting by when deciding what to fix first.
 
 A corrupt or unreadable history file is tolerated rather than fatal, since losing trend data should not fail a build. Persist the file between runs, as a CI cache or a committed artifact, or every run starts from nothing.
 

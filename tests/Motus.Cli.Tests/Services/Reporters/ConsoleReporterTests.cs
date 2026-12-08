@@ -53,6 +53,32 @@ public class ConsoleReporterTests
     }
 
     [TestMethod]
+    public async Task OnTestEnd_Skipped_WritesSKIP_WithTheReason()
+    {
+        var sw = new StringWriter();
+        var reporter = new ConsoleReporter(sw, useColor: false);
+
+        var result = new TestResult("MyNamespace.SkippedTest", false, 5) { Skipped = true, SkipReason = "not on this platform" };
+        await reporter.OnTestEndAsync(new TestInfo("MyNamespace.SkippedTest", "Suite1"), result);
+
+        var lines = sw.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.AreEqual(2, lines.Length, sw.ToString());
+        Assert.AreEqual("  [SKIP] MyNamespace.SkippedTest (5ms)", lines[0]);
+        Assert.AreEqual("         not on this platform", lines[1]);
+    }
+
+    [TestMethod]
+    public async Task OnTestRunEnd_CountsSkipped()
+    {
+        var sw = new StringWriter();
+        var reporter = new ConsoleReporter(sw, useColor: false);
+
+        await reporter.OnTestRunEndAsync(new TestRunSummary("Suite1", 1, 0, 3, 100));
+
+        StringAssert.Contains(sw.ToString(), "Results: 1 passed, 0 failed, 3 skipped, 4 total (0.1s)");
+    }
+
+    [TestMethod]
     public async Task OnTestRunEnd_WritesSummary()
     {
         var sw = new StringWriter();

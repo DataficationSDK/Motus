@@ -72,7 +72,12 @@ public sealed class JUnitReporter(string outputPath) : IReporter, IAccessibility
                 new XAttribute("classname", info.SuiteName),
                 new XAttribute("time", (result.DurationMs / 1000).ToString("F3")));
 
-            if (result.Quarantined)
+            if (result.Skipped)
+            {
+                // Counted in the suite's skipped attribute, with the reason the test gave.
+                testCase.Add(new XElement("skipped", new XAttribute("message", result.SkipReason ?? "")));
+            }
+            else if (result.Quarantined)
             {
                 // A quarantined test must not count as a failure; record its real outcome
                 // as informational output instead of a <failure>.

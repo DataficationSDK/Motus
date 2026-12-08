@@ -77,6 +77,30 @@ public class JUnitReporterTests
     }
 
     [TestMethod]
+    public async Task SkippedTest_HasASkippedElementWithItsReason_AndIsCountedSkipped()
+    {
+        var reporter = new JUnitReporter(_outputPath);
+
+        await reporter.OnTestEndAsync(
+            new TestInfo("Ns.Skips", "Suite1"),
+            new TestResult("Ns.Skips", false, 5) { Skipped = true, SkipReason = "not on this platform" });
+        await reporter.OnTestEndAsync(
+            new TestInfo("Ns.Passes", "Suite1"),
+            new TestResult("Ns.Passes", true, 5));
+        await reporter.OnTestRunEndAsync(new TestRunSummary("Suite1", 1, 0, 1, 10));
+
+        var doc = XDocument.Load(_outputPath);
+        var suite = doc.Descendants("testsuite").Single();
+        Assert.AreEqual("2", suite.Attribute("tests")!.Value);
+        Assert.AreEqual("0", suite.Attribute("failures")!.Value);
+        Assert.AreEqual("1", suite.Attribute("skipped")!.Value);
+        var skipped = doc.Descendants("testcase").Single(t => t.Attribute("name")!.Value == "Ns.Skips");
+        Assert.AreEqual("not on this platform", skipped.Element("skipped")!.Attribute("message")!.Value);
+        Assert.IsNull(skipped.Element("failure"));
+        Assert.AreEqual(1, doc.Descendants("skipped").Count(), "the passing test has no <skipped>");
+    }
+
+    [TestMethod]
     public async Task TestSuiteHasCorrectAttributes()
     {
         var reporter = new JUnitReporter(_outputPath);
