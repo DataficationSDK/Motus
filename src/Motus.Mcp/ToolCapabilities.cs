@@ -34,27 +34,51 @@ public static class ToolCapabilities
     public static IReadOnlyList<string> All { get; } = [Coordinates, Recording, Contexts, Routing];
 
     /// <summary>
-    /// Whether <paramref name="name"/> is one of the group names, ignoring case and surrounding
-    /// whitespace.
+    /// The name that asks for every group in <see cref="All"/>, including any added later.
     /// </summary>
-    public static bool IsKnown(string? name)
-        => name is not null && All.Contains(name.Trim(), StringComparer.OrdinalIgnoreCase);
+    /// <remarks>
+    /// It stands for groups only. Whatever the server allows on terms of its own, such as
+    /// attaching to a browser that is already running, is still decided by the option for it.
+    /// </remarks>
+    public const string Everything = "all";
 
     /// <summary>
-    /// Whether the given selection asks for <paramref name="group"/>. A null or empty selection
-    /// asks for nothing, which is the default catalog.
+    /// Whether <paramref name="name"/> is one of the group names or <see cref="Everything"/>,
+    /// ignoring case and surrounding whitespace.
     /// </summary>
+    public static bool IsKnown(string? name)
+        => name is not null
+            && (IsEverything(name) || All.Contains(name.Trim(), StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Whether the given selection asks for <paramref name="group"/>, by its name or by
+    /// <see cref="Everything"/>. A null or empty selection asks for nothing, which is the default
+    /// catalog.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Everything"/> is read here, where every caller asks whether a group is on,
+    /// rather than expanded by whoever builds the selection, so a selection that came from the
+    /// command line, the environment, a config file, or code means the same thing.
+    /// </remarks>
     internal static bool Includes(IReadOnlyList<string>? selection, string group)
     {
         if (selection is null)
             return false;
 
+        var isGroup = All.Contains(group, StringComparer.OrdinalIgnoreCase);
+
         for (var i = 0; i < selection.Count; i++)
         {
             if (string.Equals(selection[i]?.Trim(), group, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (isGroup && IsEverything(selection[i]))
                 return true;
         }
 
         return false;
     }
+
+    private static bool IsEverything(string? name)
+        => string.Equals(name?.Trim(), Everything, StringComparison.OrdinalIgnoreCase);
 }

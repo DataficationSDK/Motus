@@ -23,19 +23,17 @@ motus install
 
 ## Registering with Claude Code
 
-Claude Code's CLI registers MCP servers with `claude mcp add`. Point it at the installed tool and pass the `mcp` subcommand after `--`:
+Claude Code's CLI registers MCP servers with `claude mcp add`. Point it at the installed tool and pass the `mcp` subcommand after `--`. There are two usual forms:
 
 ```bash
+# The 34 always-available tools and nothing else
 claude mcp add motus -- motus mcp
+
+# Every tool group as well: coordinate input, recording, isolated contexts, and request mocking
+claude mcp add motus -- motus mcp --caps all
 ```
 
-This records a server named `motus` whose launch command is `motus mcp` over stdio, with the 34 always-available tools and nothing else. Coordinate input, recording, isolated contexts, and request mocking are added by name, so a developer working end to end on a product usually wants all four:
-
-```bash
-claude mcp add motus -- motus mcp --caps coordinates,recording,contexts,routing
-```
-
-The default is smaller because every advertised tool is described to the client at the start of every conversation, whether it is called or not. An agent that only reads pages does better with the short catalog. One that mocks requests, records what went wrong, and works on canvases does better with the full one. The groups are listed under [Added on request](#added-on-request).
+Either one records a server named `motus` whose launch command runs over stdio. A developer working end to end on a product usually wants the second. The default is smaller because every advertised tool is described to the client at the start of every conversation, whether it is called or not. An agent that only reads pages does better with the short catalog. One that mocks requests, records what went wrong, and works on canvases does better with the full one. To add only some of the groups, name them instead of `all`; they are listed under [Added on request](#added-on-request).
 
 Everything after `--` is the command Claude Code runs to start the server, so any other server option goes there too:
 
@@ -146,6 +144,8 @@ Ask for more than one group with commas or by repeating the flag, whichever read
 claude mcp add motus -- motus mcp --caps coordinates,recording
 claude mcp add motus -- motus mcp --caps coordinates --caps recording
 ```
+
+`--caps all` asks for every group at once, including any a later release adds. It does not list `browser_attach`, which keeps its own option, as below.
 
 Naming a group only ever adds to the catalog. There is no way to drop a tool from the always-available set, so an agent written against the default server keeps working against any other.
 
@@ -449,7 +449,7 @@ navigate(url: "https://example.com/status", snapshot: true)
 | `--record-video` | _(none)_ | Record a video of every page into this directory, one MJPEG AVI per page, finalized when the page closes. |
 | `--show-cursor` | `false` | Draw an on-screen pseudo-cursor in screenshots and recordings. It follows the element's CSS cursor style and shows a click effect. Enables `--natural-mouse` unless that is set explicitly. |
 | `--natural-mouse` | `--show-cursor` | Move the mouse along a curved, eased path instead of jumping to the target, so motion looks human and the page receives a realistic event stream. Pass `--natural-mouse false` to keep the cursor without it. Adds latency to every move. |
-| `--caps` | _(none)_ | Optional tool groups to add to the catalog: `coordinates`, `recording`, `contexts`, `routing`. Separate them with commas or repeat the flag. May also be supplied as a comma-separated list in the `MOTUS_MCP_CAPS` environment variable, which the flag outranks. The always-available tools are there whatever this says, so naming a group only adds to what the agent can call. |
+| `--caps` | _(none)_ | Optional tool groups to add to the catalog: `coordinates`, `recording`, `contexts`, `routing`, or `all` for every group. Separate them with commas or repeat the flag. May also be supplied as a comma-separated list in the `MOTUS_MCP_CAPS` environment variable, which the flag outranks. The always-available tools are there whatever this says, so naming a group only adds to what the agent can call. |
 | `--config` | _(none)_ | Read defaults from this `motus.config.json` file, which is how a suite's settings are reused instead of restated. It fills in `--headless`, `--channel`, `--executable-path`, `--viewport`, `--locale`, `--timeout`, and `--caps` (as `mcp.caps`, an array of group names); anything given on the command line wins over it. |
 | `--http` | `false` | Serve over Streamable HTTP for concurrent remote clients instead of stdio. |
 | `--host` | `127.0.0.1` | Interface to bind when `--http` is set. |

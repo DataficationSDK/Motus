@@ -319,7 +319,7 @@ Settings for the MCP server, read when `motus mcp --config <file>` names this fi
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `caps` | `string[]` | `null` | Optional tool groups the server advertises on top of the ones it always has: `coordinates`, `recording`, `contexts`, `routing`. Also settable as `MOTUS_MCP_CAPS`, a comma-separated list of the same names. |
+| `caps` | `string[]` | `null` | Optional tool groups the server advertises on top of the ones it always has: `coordinates`, `recording`, `contexts`, `routing`, or `all` for every group. Also settable as `MOTUS_MCP_CAPS`, a comma-separated list of the same names. |
 
 `--caps` on the command line replaces this list rather than adding to it, and `MOTUS_MCP_CAPS` sits between the two: the flag wins over the variable, and the variable over the file, the same way every other setting is ordered. Unlike the rest of the file, this section is read only when `--config` names the file: the server is launched by an agent client from whatever directory that client happens to be in, so a file found by walking up from there would be somebody else's settings. The variable is read either way, which is what makes it the simpler place to name the groups from a client's launch configuration.
 
@@ -367,7 +367,7 @@ Boolean variables accept `true`, `false`, `1`, or `0` (case-insensitive). Intege
 | `MOTUS_FLAKY_QUARANTINE` | `flaky.quarantinePath` | `string` | Path to the quarantine list file. |
 | `MOTUS_SHARD_INDEX` | `shard.index` | `int` | 1-based index of this shard. |
 | `MOTUS_SHARD_TOTAL` | `shard.total` | `int` | Total number of shards. |
-| `MOTUS_MCP_CAPS` | `mcp.caps` | `string` | Optional tool groups `motus mcp` advertises, as a comma-separated list. `--caps` wins over it. |
+| `MOTUS_MCP_CAPS` | `mcp.caps` | `string` | Optional tool groups `motus mcp` advertises, as a comma-separated list, or `all` for every group. `--caps` wins over it. |
 | `MOTUS_PROTOCOL_LOG` | _(none; code only, as `ProtocolLog`)_ | `string` | Log every CDP or WebDriver BiDi message to this file, or to the standard error stream when set to `stderr`. See [Troubleshooting with the protocol log](#troubleshooting-with-the-protocol-log). |
 
 > `MOTUS_PROTOCOL_LOG` is the one variable read on every launch and connect rather than once at startup, so a long-running host such as `motus mcp` picks a change up the next time it connects to a browser. It has no config file key, because a debugging switch is not something to commit.

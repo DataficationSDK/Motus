@@ -23,7 +23,8 @@ public static class McpCommand
     private static readonly string[] DialogPolicies = ["accept", "dismiss", "ask"];
 
     /// <summary>The tool group names, for the help text and the error that lists them.</summary>
-    private static string KnownCapabilities => string.Join(", ", ToolCapabilities.All);
+    private static string KnownCapabilities
+        => string.Join(", ", ToolCapabilities.All) + ", or " + ToolCapabilities.Everything + " for every group";
 
     private static string UnknownCapabilityMessage(string name)
         => $"Unknown --caps value '{name}'. Use one or more of: {KnownCapabilities}.";

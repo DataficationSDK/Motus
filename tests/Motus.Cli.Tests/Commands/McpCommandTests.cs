@@ -1,9 +1,12 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
 using System.Linq;
+using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol.Server;
 using Motus;
 using Motus.Abstractions;
 using Motus.Cli.Commands;
+using Motus.Mcp;
 
 namespace Motus.Cli.Tests.Commands;
 
@@ -66,6 +69,10 @@ public class McpCommandTests
     [DataRow("--caps recording")]
     [DataRow("--caps coordinates,recording,contexts,routing")]
     [DataRow("--caps contexts --caps routing")]
+    [DataRow("--caps all")]
+    [DataRow("--caps ALL")]
+    [DataRow("--caps all,coordinates")]
+    [DataRow("--caps routing --caps all")]
     public void Parse_KnownToolGroups_NoErrors(string commandLine)
     {
         var result = Cmd.Parse(commandLine);
@@ -84,6 +91,66 @@ public class McpCommandTests
         Assert.AreEqual(1, result.Errors.Count);
         StringAssert.Contains(result.Errors[0].Message, "'vision'");
         StringAssert.Contains(result.Errors[0].Message, "coordinates, recording, contexts, routing");
+    }
+
+    /// <summary>
+    /// Asking for every group does not loosen the check on the names beside it: a typo next to
+    /// <c>all</c> is still a typo.
+    /// </summary>
+    [TestMethod]
+    public void Parse_UnknownToolGroupNextToAll_HasError()
+    {
+        var result = Cmd.Parse("--caps all,vision");
+
+        Assert.AreEqual(1, result.Errors.Count);
+        StringAssert.Contains(result.Errors[0].Message, "'vision'");
+        StringAssert.Contains(result.Errors[0].Message, "or all");
+    }
+
+    [TestMethod]
+    public void TryResolveCapabilities_UnknownGroupNextToAll_IsRefused()
+    {
+        Assert.IsFalse(McpCommand.TryResolveCapabilities(["all,vision"], out var caps, out var error));
+        Assert.AreEqual(0, caps.Length);
+        StringAssert.Contains(error, "'vision'");
+        StringAssert.Contains(error, "coordinates, recording, contexts, routing, or all");
+    }
+
+    /// <summary>
+    /// <c>all</c> is the short spelling of naming every group, so whichever input it arrives
+    /// through, the server it starts advertises exactly the catalog the long spelling does.
+    /// </summary>
+    [TestMethod]
+    [DataRow("flag", "all")]
+    [DataRow("flag", "ALL")]
+    [DataRow("flag", "all,coordinates")]
+    [DataRow("environment", "all")]
+    [DataRow("environment", " All , routing ")]
+    [DataRow("config", "all")]
+    [DataRow("config", "recording,all")]
+    public void TryResolveCapabilities_All_IsTheCatalogOfNamingEveryGroup(string input, string names)
+    {
+        Assert.IsTrue(
+            McpCommand.TryResolveCapabilities(
+                ["coordinates,recording,contexts,routing"], out var longForm, out var longError),
+            longError);
+
+        string[] caps;
+        string? error;
+        var resolved = input switch
+        {
+            "flag" => McpCommand.TryResolveCapabilities(
+                [names], out caps, out error, envReader: _ => null),
+            "environment" => McpCommand.TryResolveCapabilities(
+                null, out caps, out error, envReader: Env(names)),
+            _ => McpCommand.TryResolveCapabilities(
+                null, out caps, out error, fromConfig: names.Split(','), envReader: _ => null),
+        };
+        Assert.IsTrue(resolved, error);
+
+        var expected = CatalogFor(longForm);
+        Assert.IsTrue(expected.Length > CatalogFor([]).Length, "The long form should add tools.");
+        CollectionAssert.AreEqual(expected, CatalogFor(caps));
     }
 
     [TestMethod]
@@ -151,6 +218,23 @@ public class McpCommandTests
 
         StringAssert.Contains(error, "'telepathy'");
         StringAssert.Contains(error, "coordinates, recording, contexts, routing");
+    }
+
+    /// <summary>
+    /// The tool names a server started with these resolved group names would advertise, sorted.
+    /// Built from the same registration the server runs, without starting a transport or a browser.
+    /// </summary>
+    private static string[] CatalogFor(string[] caps)
+    {
+        var services = new ServiceCollection();
+        services.AddMcpServer().AddMotusTools(
+            new McpServerLaunchOptions { Capabilities = caps.Length > 0 ? caps : null });
+
+        using var provider = services.BuildServiceProvider();
+        return provider.GetServices<McpServerTool>()
+            .Select(tool => tool.ProtocolTool.Name)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
     }
 
     /// <summary>An environment reader that answers only for the variable this command reads.</summary>
