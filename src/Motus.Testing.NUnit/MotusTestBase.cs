@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Reflection;
 using Motus.Abstractions;
 using NUnit.Framework;
+using TestStatus = NUnit.Framework.Interfaces.TestStatus;
 
 namespace Motus.Testing.NUnit;
 
@@ -66,12 +67,25 @@ public abstract class MotusTestBase
     /// instance.
     /// </remarks>
     private static string CurrentTestId
-        => global::NUnit.Framework.Internal.TestExecutionContext.CurrentContext
-            is global::NUnit.Framework.Internal.TestExecutionContext.AdhocContext
-            ? OutsideNUnitTestId
-            : TestContext.CurrentContext.Test.ID;
+        => IsOutsideNUnit ? OutsideNUnitTestId : TestContext.CurrentContext.Test.ID;
 
     private const string OutsideNUnitTestId = "";
+
+    /// <summary>
+    /// How the running test ended, read in teardown.
+    /// </summary>
+    /// <remarks>
+    /// Outside NUnit's engine NUnit's made-up test is always inconclusive, which says nothing about
+    /// how the test ended, so it is read as passed there rather than reporting every test as
+    /// skipped. A host that knows the outcome, as <c>motus run</c> does, gives the test a context of
+    /// its own whose result says it.
+    /// </remarks>
+    private static TestStatus TestOutcomeStatus
+        => IsOutsideNUnit ? TestStatus.Passed : TestContext.CurrentContext.Result.Outcome.Status;
+
+    private static bool IsOutsideNUnit
+        => global::NUnit.Framework.Internal.TestExecutionContext.CurrentContext
+            is global::NUnit.Framework.Internal.TestExecutionContext.AdhocContext;
 
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
@@ -150,19 +164,36 @@ public abstract class MotusTestBase
 
         try
         {
-            var testFailed = TestContext.CurrentContext.Result.Outcome.Status == global::NUnit.Framework.Interfaces.TestStatus.Failed;
+            var status = TestOutcomeStatus;
+            var testFailed = status == TestStatus.Failed;
             if (test.FailureTracing is not null)
             {
                 await test.FailureTracing.StopAsync(test.Context, testFailed);
                 ReportFailureArtifacts(test.FailureTracing);
             }
 
-            // A test that failed only on its accessibility audit is reported as failed, for that cause.
-            await TestReporting.TestEndedAsync(
-                test.Context,
-                !testFailed && accessibilityFailure is null,
-                testFailed ? TestContext.CurrentContext.Result.Message : accessibilityFailure?.Message,
-                testFailed ? TestContext.CurrentContext.Result.StackTrace : null);
+            // A test that failed only on its accessibility audit is reported as failed, for that
+            // cause, even one that was skipped: the audit fails the teardown, which fails the test.
+            if (testFailed || accessibilityFailure is not null)
+            {
+                await TestReporting.TestEndedAsync(
+                    test.Context,
+                    passed: false,
+                    testFailed ? TestContext.CurrentContext.Result.Message : accessibilityFailure?.Message,
+                    testFailed ? TestContext.CurrentContext.Result.StackTrace : null);
+            }
+            else if (status is TestStatus.Skipped or TestStatus.Inconclusive)
+            {
+                // Assert.Ignore ends a test as skipped, and Assert.Inconclusive or an assumption that
+                // does not hold as inconclusive. NUnit counts neither as passed or as failed.
+                await TestReporting.TestSkippedAsync(test.Context, TestContext.CurrentContext.Result.Message);
+            }
+            else
+            {
+                // Passed, which includes Assert.Pass, or Warning: a test that only warned ran to its
+                // end without failing.
+                await TestReporting.TestEndedAsync(test.Context, passed: true);
+            }
         }
         catch (Exception)
         {

@@ -59,11 +59,15 @@ public class HandDrivenFixture : MotusTestBase
 }
 
 /// <summary>
-/// One passing and one failing test, with a plugin whose reporter records what it hears about each.
+/// A test for each way NUnit can end one, with a plugin whose reporter records what it hears about
+/// each.
 /// </summary>
 public class ReportedFixture : MotusTestBase
 {
     public static ConcurrentQueue<string> Events { get; } = new();
+
+    /// <summary>The result each test ended with, by the test's full name.</summary>
+    public static ConcurrentDictionary<string, TestResult> Results { get; } = new();
 
     protected override LaunchOptions? LaunchOptions => new() { Plugins = [new ReportingPlugin()] };
 
@@ -72,6 +76,21 @@ public class ReportedFixture : MotusTestBase
 
     [Test]
     public void Fails() => Assert.Fail("intentional failure");
+
+    [Test]
+    public void Ignored() => Assert.Ignore("not on this platform");
+
+    [Test]
+    public void Inconclusive() => Assert.Inconclusive("could not tell");
+
+    [Test]
+    public void Assumed() => Assume.That(false, "precondition not met");
+
+    [Test]
+    public void PassesEarly() => Assert.Pass("done early");
+
+    [Test]
+    public void Warns() => Assert.Warn("worth a look");
 
     private sealed class ReportingPlugin : IPlugin, IReporter
     {
@@ -84,7 +103,41 @@ public class ReportedFixture : MotusTestBase
         public Task OnUnloadedAsync() => Task.CompletedTask;
         public Task OnTestRunStartAsync(TestSuiteInfo suite) => Task.CompletedTask;
         public Task OnTestStartAsync(TestInfo test) { Events.Enqueue($"start {test.TestName}"); return Task.CompletedTask; }
-        public Task OnTestEndAsync(TestInfo test, TestResult result) { Events.Enqueue($"end {test.TestName} passed={result.Passed}"); return Task.CompletedTask; }
+        public Task OnTestRunEndAsync(TestRunSummary summary) => Task.CompletedTask;
+
+        public Task OnTestEndAsync(TestInfo test, TestResult result)
+        {
+            Events.Enqueue($"end {test.TestName} {(result.Skipped ? "skipped" : result.Passed ? "passed" : "failed")}");
+            Results[test.TestName] = result;
+            return Task.CompletedTask;
+        }
+    }
+}
+
+/// <summary>
+/// A fixture driven by hand like <see cref="HandDrivenFixture"/>, with a plugin whose reporter
+/// records the result of each test that ended. Outside the engine NUnit's stand-in test is always
+/// inconclusive, whatever the test did.
+/// </summary>
+public class HandDrivenReportedFixture : MotusTestBase
+{
+    protected override LaunchOptions? LaunchOptions => new() { Plugins = [new ReportingPlugin()] };
+
+    /// <summary>The result of each test that ended, in order.</summary>
+    public static ConcurrentQueue<TestResult> Results { get; } = new();
+
+    private sealed class ReportingPlugin : IPlugin, IReporter
+    {
+        public string PluginId => "fixtures.hand-driven-reporting";
+        public string Name => "Hand-driven reporting";
+        public string Version => "1.0.0";
+        public string? Author => null;
+        public string? Description => null;
+        public Task OnLoadedAsync(IPluginContext context) { context.RegisterReporter(this); return Task.CompletedTask; }
+        public Task OnUnloadedAsync() => Task.CompletedTask;
+        public Task OnTestRunStartAsync(TestSuiteInfo suite) => Task.CompletedTask;
+        public Task OnTestStartAsync(TestInfo test) => Task.CompletedTask;
+        public Task OnTestEndAsync(TestInfo test, TestResult result) { Results.Enqueue(result); return Task.CompletedTask; }
         public Task OnTestRunEndAsync(TestRunSummary summary) => Task.CompletedTask;
     }
 }

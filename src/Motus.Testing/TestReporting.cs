@@ -14,8 +14,13 @@ namespace Motus.Testing;
 /// violations and performance metrics reported from the context carry that name as well.
 /// </para>
 /// <para>
-/// Neither method throws. A reporter that throws is logged and skipped, and a context that Motus
-/// did not create is ignored.
+/// Report a test that passed or failed with <see cref="TestEndedAsync"/>, and one that was skipped
+/// while it ran, such as by <c>Assert.Ignore</c> or <c>Assert.Inconclusive</c>, with
+/// <see cref="TestSkippedAsync"/>.
+/// </para>
+/// <para>
+/// None of the methods throws. A reporter that throws is logged and skipped, and a context that
+/// Motus did not create is ignored.
 /// </para>
 /// </remarks>
 public static class TestReporting
@@ -43,6 +48,10 @@ public static class TestReporting
     /// <paramref name="context"/> for the test that <see cref="TestStartedAsync"/> recorded there.
     /// Does nothing when no test was recorded.
     /// </summary>
+    /// <remarks>
+    /// For a test that was skipped while it ran, call <see cref="TestSkippedAsync"/> instead, so
+    /// that the reporters do not count it as passed or as failed.
+    /// </remarks>
     /// <param name="context">The browser context the test ran in.</param>
     /// <param name="passed">Whether the test passed.</param>
     /// <param name="errorMessage">The failure message, when the test framework makes it available.</param>
@@ -55,6 +64,28 @@ public static class TestReporting
         var result = new TestResult(
             test.TestName, passed, concrete.CurrentTestElapsed.TotalMilliseconds,
             passed ? null : errorMessage, passed ? null : stackTrace);
+        await concrete.Reporters.FireOnTestEndAsync(test, result).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Calls <see cref="IReporter.OnTestEndAsync"/> on the reporters registered on
+    /// <paramref name="context"/> for the test that <see cref="TestStartedAsync"/> recorded there,
+    /// with a result that says the test was skipped while it ran: <see cref="TestResult.Skipped"/>
+    /// is true, <see cref="TestResult.Passed"/> is false, and <see cref="TestResult.SkipReason"/>
+    /// holds <paramref name="reason"/>. Does nothing when no test was recorded.
+    /// </summary>
+    /// <param name="context">The browser context the test ran in.</param>
+    /// <param name="reason">Why the test was skipped, or null (or empty) when it gave no reason.</param>
+    public static async Task TestSkippedAsync(IBrowserContext context, string? reason = null)
+    {
+        if (context is not BrowserContext { CurrentTest: { } test } concrete)
+            return;
+
+        var result = new TestResult(test.TestName, false, concrete.CurrentTestElapsed.TotalMilliseconds)
+        {
+            Skipped = true,
+            SkipReason = string.IsNullOrEmpty(reason) ? null : reason,
+        };
         await concrete.Reporters.FireOnTestEndAsync(test, result).ConfigureAwait(false);
     }
 }

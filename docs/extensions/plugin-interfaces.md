@@ -172,7 +172,7 @@ await page.WaitForConditionAsync("network-idle", new WaitConditionOptions { Time
 |---|---|---|
 | `OnTestRunStartAsync(TestSuiteInfo suite)` | `Task` | Called once before any tests execute. Receives full suite metadata. |
 | `OnTestStartAsync(TestInfo test)` | `Task` | Called before each individual test begins. |
-| `OnTestEndAsync(TestInfo test, TestResult result)` | `Task` | Called after each test completes with pass/fail status, duration, errors, and attachments. |
+| `OnTestEndAsync(TestInfo test, TestResult result)` | `Task` | Called after each test completes with its outcome (passed, failed, or skipped), duration, errors, and attachments. |
 | `OnTestRunEndAsync(TestRunSummary summary)` | `Task` | Called once after all tests have executed. Receives aggregate pass/fail/skip counts and total duration. |
 
 ### Supporting Types
@@ -181,7 +181,7 @@ await page.WaitForConditionAsync("network-idle", new WaitConditionOptions { Time
 
 `TestInfo(string TestName, string SuiteName, IReadOnlyList<string>? Tags)` identifies the current test.
 
-`TestResult(string TestName, bool Passed, double DurationMs, string? ErrorMessage, string? StackTrace, IReadOnlyList<string>? Attachments, bool Flaky, bool Quarantined, int Attempts)` carries the outcome. `Attachments` contains file paths to screenshots, traces, or other artifacts captured during the test. `Flaky`, `Quarantined` and `Attempts` describe retries and quarantine.
+`TestResult(string TestName, bool Passed, double DurationMs, string? ErrorMessage, string? StackTrace, IReadOnlyList<string>? Attachments, bool Flaky, bool Quarantined, int Attempts)` carries the outcome. `Attachments` contains file paths to screenshots, traces, or other artifacts captured during the test. `Flaky`, `Quarantined` and `Attempts` describe retries and quarantine. A test that was skipped while it ran, for example by `Assert.Ignore` or `Assert.Inconclusive`, has `Skipped` set to `true`, `Passed` set to `false`, no `ErrorMessage` or `StackTrace`, and the reason it gave in `SkipReason`. Because `Passed` is `false` for a skipped test too, read `Skipped` before `Passed`.
 
 `TestRunSummary(string SuiteName, int Passed, int Failed, int Skipped, double TotalDurationMs, int Flaky, int Quarantined)` provides aggregate counts for the completed run.
 
@@ -193,7 +193,7 @@ Methods are invoked sequentially per event type; the engine does not parallelize
 
 A reporter registered with `IPluginContext.RegisterReporter` belongs to one browser context, because plugins are loaded into each context as it is created. It hears about that context and nothing else:
 
-- `OnTestStartAsync` and `OnTestEndAsync` for the test that runs in the context, when the test class derives from the MSTest or NUnit `MotusTestBase`, under `dotnet test` and under `motus run` alike. Those base classes give each test its own context and report through `TestReporting` in `Motus.Testing`; a fixture of your own that gives each test its own context can call `TestReporting.TestStartedAsync` and `TestReporting.TestEndedAsync` the same way. `TestInfo.TestName` is the test class's full name and the method name, and `SuiteName` is the test assembly's name. Under NUnit the `TestResult` carries the failure message and stack trace; MSTest does not make them available, so they are `null`.
+- `OnTestStartAsync` and `OnTestEndAsync` for the test that runs in the context, when the test class derives from the MSTest or NUnit `MotusTestBase`, under `dotnet test` and under `motus run` alike. Those base classes give each test its own context and report through `TestReporting` in `Motus.Testing`; a fixture of your own that gives each test its own context can call `TestReporting.TestStartedAsync` and `TestReporting.TestEndedAsync` the same way, and `TestReporting.TestSkippedAsync` for a test that was skipped while it ran. `TestInfo.TestName` is the test class's full name and the method name, and `SuiteName` is the test assembly's name. A test that NUnit ends as ignored or inconclusive (`Assert.Ignore`, `Assert.Inconclusive`, or an assumption that does not hold), or that MSTest ends as inconclusive, arrives as skipped; an NUnit test that only warned (`Assert.Warn`) arrives as passed. Under NUnit the `TestResult` carries the failure message and stack trace, or the reason a test was skipped. Under MSTest it carries them from `TestContext.TestException`, which MSTest 3.7 and later provide; with an earlier MSTest they are `null`.
 - No test events under the xUnit fixtures, which share one context across a test class and do not see test outcomes.
 - `OnAccessibilityViolationAsync` and `OnPerformanceMetricsCollectedAsync` for the audits and metrics collected in the context, with the `TestInfo` of the test running in it. When no test has been named, `TestName` is the method name `motus run` published, or empty, and `SuiteName` is empty.
 - Never `OnTestRunStartAsync` or `OnTestRunEndAsync`. A context lives for one test, so it cannot see a run begin or end; implement them as no-ops. The reporters `motus run` writes with `--reporter` receive the run events.
@@ -221,7 +221,7 @@ public sealed class ConsoleReporter : IReporter
 
     public Task OnTestEndAsync(TestInfo test, TestResult result)
     {
-        var status = result.Passed ? "PASS" : "FAIL";
+        var status = result.Skipped ? "SKIP" : result.Passed ? "PASS" : "FAIL";
         Console.WriteLine($"  [{status}] {test.TestName} ({result.DurationMs:F0} ms)");
         if (!result.Passed && result.ErrorMessage is not null)
             Console.WriteLine($"         {result.ErrorMessage}");

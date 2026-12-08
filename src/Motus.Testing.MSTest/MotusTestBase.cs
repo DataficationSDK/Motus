@@ -231,12 +231,7 @@ public abstract class MotusTestBase
                 // mask the original test failure with a cleanup exception.
             }
 
-            // A test that failed only on its accessibility audit is reported as failed, for that cause.
-            var testPassed = TestContext?.CurrentTestOutcome == UnitTestOutcome.Passed;
-            await TestReporting.TestEndedAsync(
-                Context,
-                testPassed && accessibilityFailure is null,
-                testPassed ? accessibilityFailure?.Message : null).ConfigureAwait(false);
+            await ReportTestEndAsync(_context, accessibilityFailure).ConfigureAwait(false);
 
             try
             {
@@ -259,6 +254,53 @@ public abstract class MotusTestBase
         if (accessibilityFailure is not null)
             throw accessibilityFailure;
     }
+
+    /// <summary>
+    /// Tells the context's reporters how the test ended: passed, failed, or skipped by
+    /// <c>Assert.Inconclusive</c>, which MSTest counts as neither.
+    /// </summary>
+    private Task ReportTestEndAsync(IBrowserContext context, Exception? accessibilityFailure)
+    {
+        var outcome = TestContext?.CurrentTestOutcome;
+        var exception = TestException(TestContext);
+
+        // A test that failed only on its accessibility audit is reported as failed, for that cause,
+        // even one that was inconclusive: the audit fails the cleanup, which fails the test.
+        if (accessibilityFailure is not null && outcome is UnitTestOutcome.Passed or UnitTestOutcome.Inconclusive)
+            return TestReporting.TestEndedAsync(context, passed: false, accessibilityFailure.Message);
+
+        return outcome switch
+        {
+            UnitTestOutcome.Passed => TestReporting.TestEndedAsync(context, passed: true),
+            UnitTestOutcome.Inconclusive => TestReporting.TestSkippedAsync(context, exception?.Message),
+            _ => TestReporting.TestEndedAsync(context, passed: false, exception?.Message, exception?.StackTrace),
+        };
+    }
+
+#if MSTEST_V4
+    private static Exception? TestException(TestContext? context) => context?.TestException;
+#else
+    // TestContext.TestException arrived in a later MSTest 3 release than the oldest this package
+    // supports, so it is looked up rather than compiled against.
+    private static readonly PropertyInfo? s_testExceptionProperty =
+        typeof(TestContext).GetProperty("TestException", BindingFlags.Public | BindingFlags.Instance);
+
+    private static Exception? TestException(TestContext? context)
+    {
+        if (context is null || s_testExceptionProperty is null)
+            return null;
+
+        try
+        {
+            return s_testExceptionProperty.GetValue(context) as Exception;
+        }
+        catch (Exception)
+        {
+            // The outcome is still reported, without the detail.
+            return null;
+        }
+    }
+#endif
 
     /// <summary>
     /// Names the test's failure artifacts <c>{Class}.{Method}</c>, after the runtime type so that
