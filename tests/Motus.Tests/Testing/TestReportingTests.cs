@@ -87,6 +87,67 @@ public class TestReportingTests
     }
 
     [TestMethod]
+    public async Task TestEnded_ForAPassingTest_DoesNotSayItWasSkipped()
+    {
+        var reporter = new ResultCapturingReporter();
+        _context.GetPluginContext().RegisterReporter(reporter);
+
+        await TestReporting.TestStartedAsync(_context, typeof(TestReportingTests), "Passing");
+        await TestReporting.TestEndedAsync(_context, passed: true);
+
+        Assert.IsTrue(reporter.Result!.Passed);
+        Assert.IsFalse(reporter.Result.Skipped);
+        Assert.IsNull(reporter.Result.SkipReason);
+    }
+
+    [TestMethod]
+    public async Task TestSkipped_ReportsASkippedResultWithTheReason_AndNoFailure()
+    {
+        var reporter = new ResultCapturingReporter();
+        _context.GetPluginContext().RegisterReporter(reporter);
+
+        await TestReporting.TestStartedAsync(_context, typeof(TestReportingTests), "Skipping");
+        await Task.Delay(20);
+        await TestReporting.TestSkippedAsync(_context, "not on this platform");
+
+        var result = reporter.Result!;
+        Assert.AreEqual($"{typeof(TestReportingTests).FullName}.Skipping", result.TestName);
+        Assert.IsTrue(result.Skipped);
+        Assert.IsFalse(result.Passed, "a skipped test did not pass");
+        Assert.AreEqual("not on this platform", result.SkipReason);
+        Assert.IsNull(result.ErrorMessage, "a skipped test did not fail");
+        Assert.IsNull(result.StackTrace);
+        Assert.IsTrue(result.DurationMs >= 15, $"duration should cover the test, was {result.DurationMs} ms");
+        CollectionAssert.AreEqual(
+            new[] { $"TestStart:{result.TestName}", $"TestEnd:{result.TestName}:fail" },
+            _reporter.Calls,
+            "every reporter hears the test end, once");
+    }
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("")]
+    public async Task TestSkipped_WithoutAReason_HasANullReason(string? reason)
+    {
+        var reporter = new ResultCapturingReporter();
+        _context.GetPluginContext().RegisterReporter(reporter);
+
+        await TestReporting.TestStartedAsync(_context, typeof(TestReportingTests), "Skipping");
+        await TestReporting.TestSkippedAsync(_context, reason);
+
+        Assert.IsTrue(reporter.Result!.Skipped);
+        Assert.IsNull(reporter.Result.SkipReason);
+    }
+
+    [TestMethod]
+    public async Task TestSkipped_WithoutATestStarted_TellsNoOne()
+    {
+        await TestReporting.TestSkippedAsync(_context, "not on this platform");
+
+        Assert.AreEqual(0, _reporter.Calls.Count);
+    }
+
+    [TestMethod]
     public async Task TestEnded_WithoutATestStarted_TellsNoOne()
     {
         await TestReporting.TestEndedAsync(_context, passed: true);

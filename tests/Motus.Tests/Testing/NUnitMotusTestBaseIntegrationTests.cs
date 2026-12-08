@@ -1,5 +1,6 @@
 using System.Reflection;
 using Motus.Abstractions;
+using TestResult = Motus.Abstractions.TestResult;
 
 namespace Motus.Tests.Testing;
 
@@ -133,12 +134,70 @@ public class NUnitMotusTestBaseIntegrationTests
         runner.Run(NUnit.Framework.Internal.TestListener.NULL, NUnit.Framework.Internal.TestFilter.FromXml(
             $"<filter><class>{FixtureNamespace}ReportedFixture</class></filter>"));
 
-        var events = ((IEnumerable<string>)s_fixtures.Value.GetType(FixtureNamespace + "ReportedFixture")!
-            .GetProperty("Events")!.GetValue(null)!).Order(StringComparer.Ordinal).ToArray();
+        var fixtureType = s_fixtures.Value.GetType(FixtureNamespace + "ReportedFixture")!;
+        var events = ((IEnumerable<string>)fixtureType.GetProperty("Events")!.GetValue(null)!).Order(StringComparer.Ordinal).ToArray();
         var test = FixtureNamespace + "ReportedFixture.";
         CollectionAssert.AreEqual(
-            new[] { $"end {test}Fails passed=False", $"end {test}Passes passed=True", $"start {test}Fails", $"start {test}Passes" },
+            new[]
+            {
+                $"end {test}Assumed skipped",
+                $"end {test}Fails failed",
+                $"end {test}Ignored skipped",
+                $"end {test}Inconclusive skipped",
+                $"end {test}Passes passed",
+                $"end {test}PassesEarly passed",
+                $"end {test}Warns passed",
+                $"start {test}Assumed",
+                $"start {test}Fails",
+                $"start {test}Ignored",
+                $"start {test}Inconclusive",
+                $"start {test}Passes",
+                $"start {test}PassesEarly",
+                $"start {test}Warns",
+            },
             events);
+
+        var results = (IReadOnlyDictionary<string, TestResult>)fixtureType.GetProperty("Results")!.GetValue(null)!;
+
+        var failed = results[test + "Fails"];
+        Assert.IsFalse(failed.Passed);
+        Assert.IsFalse(failed.Skipped);
+        Assert.AreEqual("intentional failure", failed.ErrorMessage);
+        Assert.IsNotNull(failed.StackTrace);
+
+        foreach (var (name, reason) in new[] { ("Ignored", "not on this platform"), ("Inconclusive", "could not tell"), ("Assumed", "precondition not met") })
+        {
+            var skipped = results[test + name];
+            Assert.IsFalse(skipped.Passed, $"{name} did not pass");
+            StringAssert.Contains(skipped.SkipReason, reason, $"{name} carries NUnit's message as its reason");
+            Assert.IsNull(skipped.ErrorMessage, $"{name} did not fail");
+            Assert.IsNull(skipped.StackTrace, $"{name} did not fail");
+        }
+
+        foreach (var name in new[] { "Passes", "PassesEarly", "Warns" })
+            Assert.IsNull(results[test + name].SkipReason, $"{name} was not skipped");
+    }
+
+    [TestMethod]
+    public async Task PluginReporter_OutsideNUnitsEngine_HearsATestThatEndedAsPassed_NotSkipped()
+    {
+        var fixtureType = s_fixtures.Value.GetType(FixtureNamespace + "HandDrivenReportedFixture", throwOnError: true)!;
+        dynamic fixture = Activator.CreateInstance(fixtureType)!;
+        await fixture.OneTimeSetUp();
+        try
+        {
+            await fixture.SetUp();
+            await fixture.TearDown();
+        }
+        finally
+        {
+            await fixture.OneTimeTearDown();
+        }
+
+        var reported = ((IEnumerable<TestResult>)fixtureType.GetProperty("Results")!.GetValue(null)!).ToArray();
+        Assert.AreEqual(1, reported.Length);
+        Assert.IsTrue(reported[0].Passed, "NUnit's stand-in test is inconclusive, which says nothing about this test");
+        Assert.IsFalse(reported[0].Skipped);
     }
 
     [TestMethod]
