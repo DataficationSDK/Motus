@@ -170,7 +170,7 @@ The hook decides which violations count against a test, from the options the bro
 
 - **`dotnet test` with `MotusTestBase` (MSTest or NUnit):** the base class fails the test from its cleanup, after the test's context has been closed. The failure message lists every violation that counted.
 - **`dotnet test` with the xUnit `BrowserContextFixture`:** xUnit tells a fixture nothing about individual tests, so the fixture acts when it is disposed. Used as a class fixture, that is after the last test of the class, and the failure is reported against the class rather than the test that met the violation. To enforce per test, create the fixture in the test class and call its `InitializeAsync` and `DisposeAsync` from the class's own `IAsyncLifetime` methods.
-- **`motus run`:** the runner fails the test with `Accessibility enforcement failed: ...` and the base classes leave it to the runner, so a failure is reported once.
+- **`motus run`:** the runner fails the test with `Accessibility enforcement failed: ...` and the base classes leave it to the runner, so a failure is reported once. The visual runner (`motus run --visual`) leaves enforcement out: a test shows its own outcome there, without the violations it met, so use a terminal run to have them counted.
 
 A test that drives its own browser without one of these base classes or fixtures is not failed by the hook; call `ToPassAccessibilityAuditAsync` in the test instead.
 
