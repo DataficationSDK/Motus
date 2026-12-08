@@ -67,8 +67,10 @@ motus codegen https://example.com/login --output ./Pages --namespace MyApp.Pages
 motus screenshot https://example.com --output page.png --full-page
 motus pdf https://example.com --output page.pdf --delay 5 --hide-banners
 
-# Register the MCP server with an agent, or point it at a browser already running
-claude mcp add motus -- motus mcp
+# Register the MCP server with an agent; leave --caps all off for the always-available tools only
+claude mcp add motus -- motus mcp --caps all
+
+# Or point the server at a browser that is already running
 motus mcp --connect http://127.0.0.1:9222
 ```
 

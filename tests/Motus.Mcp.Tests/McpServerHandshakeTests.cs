@@ -178,6 +178,49 @@ public class McpServerHandshakeTests
     }
 
     /// <summary>
+    /// <c>all</c> is a short spelling of naming every group, so it has to give the same catalog
+    /// the long spelling does, in any case, with or without other names beside it.
+    /// </summary>
+    [TestMethod]
+    [DataRow("all")]
+    [DataRow("ALL")]
+    [DataRow(" all ")]
+    [DataRow("all", "coordinates")]
+    [DataRow("routing", "All")]
+    public async Task AskingForAll_IsTheCatalogOfNamingEveryGroup(params string[] selection)
+    {
+        var everyGroup = await ListToolNamesAsync(
+            new McpServerLaunchOptions { Capabilities = ToolCapabilities.All });
+        var all = await ListToolNamesAsync(new McpServerLaunchOptions { Capabilities = selection });
+
+        Assert.IsTrue(everyGroup.Length > DefaultTools.Length, "Every group should add to the default catalog.");
+        CollectionAssert.AreEquivalent(everyGroup, all, "With " + string.Join(",", selection) + ": "
+            + string.Join(", ", all.Order()));
+    }
+
+    /// <summary>
+    /// <c>all</c> means every tool group and nothing beyond them. Attaching to a running browser
+    /// can hand an agent somebody's signed-in sessions, so it stays behind its own option.
+    /// </summary>
+    [TestMethod]
+    public async Task AskingForAll_DoesNotAllowAttach()
+    {
+        var names = await ListToolNamesAsync(
+            new McpServerLaunchOptions { Capabilities = ["all"] });
+
+        CollectionAssert.DoesNotContain(names, "browser_attach");
+    }
+
+    [TestMethod]
+    [DataRow("all", true)]
+    [DataRow(" All ", true)]
+    [DataRow("routing", true)]
+    [DataRow("everything", false)]
+    [DataRow("", false)]
+    public void IsKnown_AcceptsTheGroupsAndAll(string name, bool known)
+        => Assert.AreEqual(known, ToolCapabilities.IsKnown(name));
+
+    /// <summary>
     /// Attaching follows the option that allows it rather than a group of its own: a tool that
     /// would refuse every call is left out, so an agent is not taught to try it.
     /// </summary>

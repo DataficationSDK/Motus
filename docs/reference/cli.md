@@ -319,6 +319,9 @@ motus mcp --connect http://127.0.0.1:9222
 # Add the coordinate and recording tools to the catalog
 motus mcp --caps coordinates,recording
 
+# Add every optional tool group
+motus mcp --caps all
+
 # Serve over Streamable HTTP; a non-loopback bind requires a token
 motus mcp --http --host 0.0.0.0 --port 8931 --token "$MOTUS_MCP_TOKEN"
 ```
@@ -345,7 +348,7 @@ motus mcp --http --host 0.0.0.0 --port 8931 --token "$MOTUS_MCP_TOKEN"
 | `--record-video` | none | Record every page into this directory, one MJPEG AVI per page. |
 | `--show-cursor` | `false` | Draw an on-screen pointer and click effects into the page so captures show them. Turns on natural mouse motion unless `--natural-mouse` says otherwise. |
 | `--natural-mouse` | follows `--show-cursor` | Move along curved, eased paths. Pass `--natural-mouse false` to keep the cursor without it. |
-| `--caps` | none | Optional tool groups to advertise on top of the always-available ones: `coordinates`, `recording`, `contexts`, `routing`. Separate with commas or repeat the flag, or set `MOTUS_MCP_CAPS` to a comma-separated list. The flag wins over the variable, and the variable over the config file. |
+| `--caps` | none | Optional tool groups to advertise on top of the always-available ones: `coordinates`, `recording`, `contexts`, `routing`, or `all` for every group. Separate with commas or repeat the flag, or set `MOTUS_MCP_CAPS` to a comma-separated list. The flag wins over the variable, and the variable over the config file. |
 | `--config` | none | Read defaults from this `motus.config.json` file: `--headless`, `--channel`, `--executable-path`, `--viewport`, `--locale`, `--timeout`, and `--caps` (as `mcp.caps`). The command line wins over it. |
 | `--http` | `false` | Serve over Streamable HTTP instead of stdio. |
 | `--host` | `127.0.0.1` | Interface to bind when `--http` is set. |
